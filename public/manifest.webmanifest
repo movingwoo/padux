@@ -1,0 +1,9 @@
+{
+  "id": "/", "name": "Padux", "short_name": "Padux", "lang": "ko",
+  "description":"iPad 안에서 쓰는 Linux 작업 환경",
+  "start_url":"/", "scope":"/", "display":"standalone", "background_color":"#0c1119", "theme_color":"#0c1119",
+  "icons":[
+    {"src":"/icon-192.png","type":"image/png","sizes":"192x192"},
+    {"src":"/icon-512.png","type":"image/png","sizes":"512x512"}
+  ]
+}

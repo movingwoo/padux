@@ -1,0 +1,51 @@
+# Padux 개발과 배포
+
+[설계서](DESIGN.md) · [사용법](guide.md) · [개인 중계 규격](relay.md) · [검증 기록](verification.md) · [라이선스와 서드파티 고지](license-review.md) · [변경 이력](../CHANGELOG.md)
+
+아래 명령은 저장소 루트에서 실행합니다.
+
+## 로컬 실행
+
+Node.js 26과 npm을 사용했습니다. 첫 빌드에서 [고정 릴리스](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6)의 Debian과 Alpine 이미지를 다운로드하고 커널과 두 이미지의 SHA-256을 검사합니다. 기기에서는 선택한 배포판의 이미지만 받습니다.
+
+```sh
+npm ci
+npm run dev
+```
+
+터미널에 출력된 localhost 주소를 엽니다. `npm run dev`는 전체 PWA를 빌드한 뒤 Vite 미리보기를 실행합니다. 이미 빌드했다면 `npm run preview`로 같은 주소에서 다시 실행하세요. 개발 중 서버가 바뀌어도 설치한 앱은 기존 버전을 계속 사용합니다. 업데이트를 시험하려면 내부 빌드 번호를 높여 빌드하고 설정에서 적용하세요. 포트를 바꾸면 다른 사이트 저장소가 열립니다.
+
+## 빌드와 배포
+
+Padux를 iPad에서 설치하려면 정적 파일을 HTTPS 사이트의 루트 경로(`/`)에 배포하세요. 오프라인 부팅에는 정적 호스팅만으로 충분합니다. Linux에서 인터넷에 연결하려면 [개인 중계](relay.md)도 구성하세요.
+
+- SDK·이미지 조합과 해시는 [scripts/pins.json](../scripts/pins.json), npm 패키지는 [package-lock.json](../package-lock.json)에 고정합니다. Renovate가 변경을 제안해도 새 조합의 호환성을 확인하고 핀을 갱신해야 합니다.
+- 기본 개발 키는 첫 빌드 시 `.local/dev.pem`에 생성합니다. 실제 배포에서는 저장소 바깥의 별도 ECDSA P-256 PEM 개인키를 `PADUX_KEY`로 지정합니다. 설치본은 빌드 당시의 공개키를 신뢰합니다. 같은 채널의 후속 빌드에는 같은 서명키를 사용하세요. 개인키와 작업 디렉터리 전체를 웹에 공개하지 마세요.
+- Padux 제품 버전은 미정입니다. `PADUX_RELEASE`는 업데이트 순서를 구분하는 내부 빌드 번호입니다. 새 빌드에는 이전보다 큰 양의 정수를 사용하세요. `PADUX_EXPIRES`는 ISO 8601 시각이며 기본값은 빌드 후 90일입니다. 변경 내용은 `PADUX_SUMMARY`로 지정합니다.
+
+```sh
+PADUX_KEY=/secure/padux.pem PADUX_RELEASE=5 PADUX_SUMMARY="터미널 개선" npm run build
+npm run stage
+```
+
+`dist/`는 한 빌드의 결과입니다. `npm run stage`는 서명과 해시를 검사하고 기존 버전 파일을 보존하면서 `bundle/`을 만듭니다. 동일 URL의 다른 내용은 거부합니다. 개발용과 배포용 누적 디렉터리를 분리하세요. 업로드할 때는 버전별 파일을 먼저, 진입점과 서비스 워커를 다음에, `/updates/stable.json`을 마지막에 게시하세요.
+
+[라이선스 고지](license-review.md#웹-앱-고지-파일)는 빌드할 때 생성됩니다. 패키지를 교체했다면 `dist/licenses.txt`에서 버전, 저작권 표시와 라이선스 전문을 확인하세요. 다른 사람에게 커널이나 이미지를 제공할 때는 [대응 소스 제공 조건](license-review.md#다른-사람에게-빌드를-제공할-경우)도 확인하세요.
+
+정적 서버는 [헤더 예시](../public/_headers)를 적용하세요. Safari에서 처음 방문할 때는 서비스 워커 등록이 먼저 끝나야 합니다. `/`, `/index.html`, `/prepare.html`, `/sw.js`의 서버 응답에는 문서 격리 헤더를 적용하지 마세요. 등록 후 서비스 워커가 첫 설치 화면과 오프라인 문서에 COOP `same-origin`, COEP `require-corp`를 추가합니다. 서버의 `/releases/*`와 `/assets/*`에도 두 헤더를 적용하고 WASM은 `application/wasm`으로 응답하세요. 인증, Wisp, 업데이트 요청에 SPA 대체 응답을 적용하지 마세요. 최초 앱과 서비스 워커의 신뢰 기준은 호스팅하는 HTTPS 출처입니다.
+
+온라인일 때 하루 한 번 확인하고 적용은 사용자가 선택합니다. 서명·만료·최고 수락 번호·파일 크기·해시를 검사합니다. 설치된 배포판을 각각 시험 부팅합니다. 실행 환경이 변경된 배포판은 기존 디스크의 사본에서, 화면만 바뀌면 임시 디스크에서 후보 앱을 실행합니다. 시험 통과 후 활성 버전과 디스크를 한 번의 IndexedDB 트랜잭션에서 바꿉니다. 현재 지원하는 저장 형식은 `v1`이며 별도 변환이 필요한 목록은 거부합니다.
+
+## 테스트
+
+```sh
+npm ci
+npx playwright install chromium --only-shell
+npx playwright install webkit
+npm audit --audit-level=moderate
+npm run check
+```
+
+`npm run check`는 Node 통합 테스트, 타입 검사, 앱 빌드, 업데이트 시험 빌드, Playwright를 순서대로 실행합니다. [업데이트 시험 빌드](../scripts/fixture.mjs)는 앱의 내부 빌드 번호에 1을 더해 `.cache/next/`에 생성합니다. 이때 기본 개발용 환경 변수를 사용하고 테스트 중에는 `dist/`를 다시 빌드하지 마세요.
+
+`npm run test:live`는 별도 네트워크 통합 테스트입니다. 수백 MiB를 다운로드하고 임시 Debian 게스트에서 APT, Git 커밋, Docker, Codex 버전과 샌드박스를 검사합니다. 네트워크를 제거하고 재부팅한 뒤 프로젝트와 컨테이너 볼륨을 다시 확인합니다. `PADUX_DISTRO=alpine npm run test:live`는 Alpine에서 APK, Git, Codex CLI와 샌드박스를 검증합니다. 두 시험 모두 사용자 OpenAI 계정을 사용하지 않습니다. CI 수동 실행 시에도 선택할 수 있습니다.

@@ -1,0 +1,16 @@
+/*
+  Cross-Origin-Resource-Policy: same-origin
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+/releases/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+/assets/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+/assets/*.wasm
+  Content-Type: application/wasm
+/updates/*
+  Cache-Control: no-store
+/sw.js
+  Cache-Control: no-cache

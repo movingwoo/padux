@@ -1,0 +1,22 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "rangeStrategy": "pin",
+  "automerge": false,
+  "packageRules": [
+    {
+      "matchPackageNames": ["unkernel", "wland"],
+      "groupName": "Linux and Wayland runtime",
+      "ignoreUnstable": false
+    },
+    { "matchPackageNames": ["@wterm/dom", "@wterm/core"], "groupName": "Terminal" },
+    {
+      "matchPackageNames": ["vite", "@vitejs/plugin-react", "@tailwindcss/vite", "tailwindcss"],
+      "groupName": "Web build"
+    },
+    {
+      "matchPackageNames": ["@mercuryworkshop/wisp-js", "ws", "ipaddr.js"],
+      "groupName": "Wisp acceptance tests"
+    }
+  ]
+}
