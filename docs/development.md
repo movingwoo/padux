@@ -4,6 +4,23 @@
 
 아래 명령은 저장소 루트에서 실행합니다.
 
+## HTTP 서버 실행
+
+macOS나 Linux에서 Node.js 26과 npm을 준비한 뒤 실행합니다.
+
+```sh
+./install.sh
+```
+
+의존성을 설치하고 앱을 빌드한 뒤 서명과 해시를 확인합니다. 한 프로세스에서 `bundle/`의 정적 파일, 로그인 경로 `/auth/`, [Wisp 중계](relay.md) 경로 `/wisp/`를 제공합니다.
+기본 주소는 `http://127.0.0.1:8080/`입니다. `Ctrl+C`로 둘 다 종료하고 같은 빌드를 다시 띄울 때는 `node scripts/serve.ts`를 실행하세요.
+
+같은 컴퓨터에서는 이 주소로 설치하고 오프라인으로 부팅할 수 있습니다. iPad에서는 [서비스 워커 등록을 위해 HTTPS가 필요합니다](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). HTTPS는 서버 외부에서 설정하세요. 사이트 루트와 `/wisp/`의 WebSocket 요청을 같은 HTTP 포트로 전달하고 [원래 호스트와 응답 헤더를 보존](relay.md#https-연결)하세요.
+
+필요하면 `HOST`와 `PORT` 환경 변수로 수신 주소와 포트를 바꿀 수 있습니다. HTTP 포트는 신뢰하는 HTTPS 프록시에서만 접근할 수 있도록 제한하세요. 재시작할 때도 같은 환경 변수를 사용합니다.
+
+기본 서명키는 개발용입니다. 운영 배포 시 첫 실행부터 [배포용 서명키와 빌드 번호](#빌드와-배포)를 지정하세요. 예를 들어 `PADUX_KEY=/secure/padux.pem PADUX_RELEASE=5 ./install.sh`로 실행합니다.
+
 ## 로컬 실행
 
 Node.js 26과 npm을 사용했습니다. 첫 빌드에서 [고정 릴리스](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6)의 Debian과 Alpine 이미지를 다운로드하고 커널과 두 이미지의 SHA-256을 검사합니다. 기기에서는 선택한 배포판의 이미지만 받습니다.

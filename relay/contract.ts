@@ -54,22 +54,19 @@ class RestrictedConnection extends server.ServerConnection {
 
 const cookie = "__Host-padux"
 const token = () => randomBytes(32).toString("base64url")
-type Ticket = { csrf: string; expiresAt: number; sockets: Set<Duplex>; timer: NodeJS.Timeout }
+type Ticket = { origin: string; csrf: string; expiresAt: number; sockets: Set<Duplex>; timer: NodeJS.Timeout }
 type Contract = {
-  origin: string
+  origin: string | ((req: IncomingMessage) => string)
   owner: string
   ttlMs?: number
   // Bind only after verifying the login flow, including state and issuer.
   identify: (req: IncomingMessage, res: ServerResponse) => Promise<string | undefined>
 }
+function validOrigin(value: string) {
+  return value.startsWith("https://") && URL.canParse(value) && new URL(value).origin === value
+}
 export function contract({ origin, owner, identify, ttlMs = 3600000 }: Contract) {
-  if (
-    !owner ||
-    !origin.startsWith("https://") ||
-    new URL(origin).origin !== origin ||
-    ttlMs < 1 ||
-    ttlMs > 86400000
-  )
+  if (!owner || (typeof origin === "string" && !validOrigin(origin)) || ttlMs < 1 || ttlMs > 86400000)
     throw Error("잘못된 중계 설정")
   const sessions = new Map<string, Ticket>()
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 128 * 1024 })
@@ -81,6 +78,7 @@ export function contract({ origin, owner, identify, ttlMs = 3600000 }: Contract)
     for (const socket of s.sockets) socket.destroy()
   }
   function get(req: IncomingMessage) {
+    const site = typeof origin === "string" ? origin : origin(req)
     const id =
       req.headers.cookie
         ?.split(/;\s*/)
@@ -88,7 +86,8 @@ export function contract({ origin, owner, identify, ttlMs = 3600000 }: Contract)
         ?.slice(cookie.length + 1) ?? ""
     const ticket = sessions.get(id)
     if (ticket && ticket.expiresAt <= Date.now()) revoke(id)
-    return { id, s: sessions.get(id) }
+    const s = sessions.get(id)
+    return { id, site, s: s?.origin === site ? s : undefined }
   }
   async function handle(req: IncomingMessage, res: ServerResponse) {
     res.setHeader("Cache-Control", "no-store")
@@ -96,16 +95,18 @@ export function contract({ origin, owner, identify, ttlMs = 3600000 }: Contract)
       res.writeHead(code)
       res.end()
     }
-    const { id, s } = get(req)
-    const path = new URL(req.url ?? "/", origin).pathname
-    if (path === "/auth/login" && req.method === "GET") {
+    const { id, site, s } = get(req)
+    const path = req.url?.split("?", 1)[0]
+    if (path === "/auth/login" && (req.method === "GET" || req.method === "POST")) {
+      if (!validOrigin(site) || (req.method === "POST" && req.headers.origin !== site)) return finish(403)
       const principal = await identify(req, res)
       if (res.writableEnded) return
       if (!principal) return finish(401)
       if (principal !== owner) return finish(403)
-      revoke(id)
+      if (s) revoke(id)
       const next = token()
       sessions.set(next, {
+        origin: site,
         csrf: token(),
         expiresAt: Date.now() + ttlMs,
         sockets: new Set(),
@@ -122,7 +123,7 @@ export function contract({ origin, owner, identify, ttlMs = 3600000 }: Contract)
       return
     }
     if (path === "/auth/logout" && req.method === "POST") {
-      if (req.headers.origin !== origin) return finish(403)
+      if (req.headers.origin !== site) return finish(403)
       if (!s) return finish(401)
       if (req.headers["x-csrf-token"] !== s.csrf) return finish(403)
       revoke(id)
@@ -139,9 +140,9 @@ export function contract({ origin, owner, identify, ttlMs = 3600000 }: Contract)
           "\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
       )
     }
-    if (req.url !== "/wisp/" || req.headers.origin !== origin || req.headers["sec-websocket-protocol"])
+    const { site, s } = get(req)
+    if (req.url !== "/wisp/" || req.headers.origin !== site || req.headers["sec-websocket-protocol"])
       return deny("403 Forbidden")
-    const { s } = get(req)
     if (!s) return deny("401 Unauthorized")
     if (s.sockets.size >= 4) return deny("429 Too Many Requests")
     wss.handleUpgrade(req, socket, head, (ws) => {
