@@ -2,6 +2,8 @@ name: Padux
 on:
   push:
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       live:
@@ -15,8 +17,10 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '26'
           cache: npm
@@ -31,3 +35,70 @@ jobs:
       - if: inputs.live
         run: PADUX_DISTRO=alpine npm run test:live
       - run: git diff --exit-code -- package-lock.json
+
+  installer:
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            asset: padux-macos.zip
+          - os: ubuntu-latest
+            asset: padux-linux.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Build the archive and run its installer
+        run: bash .github/scripts/test-installer.sh "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        with:
+          path: ${{ runner.temp }}/${{ matrix.asset }}
+          archive: false
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release' && github.event.action == 'published'
+    needs: [verify, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: padux-*
+          merge-multiple: true
+          skip-decompress: true
+      - name: Attach the two tested installers to the published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          release=$(gh api "repos/$GH_REPO/releases/$RELEASE_ID")
+          jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false' <<< "$release" > /dev/null
+          pending=()
+          for file in padux-macos.zip padux-linux.tar.gz; do
+            test -s "$file"
+            digest=$(jq -r --arg name "$file" '.assets[] | select(.name == $name) | .digest' <<< "$release")
+            if [[ -z "$digest" ]]; then
+              pending+=("$file")
+            elif [[ "$digest" != "sha256:$(sha256sum "$file" | cut -d' ' -f1)" ]]; then
+              echo "::error::Existing release asset differs from $file"
+              exit 1
+            fi
+          done
+          if (( ${#pending[@]} )); then
+            gh release upload -- "$TAG" "${pending[@]}"
+          fi

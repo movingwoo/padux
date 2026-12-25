@@ -45,7 +45,9 @@ Padux가 배포된 HTTPS 주소가 필요합니다.
 
 ## 컴퓨터에서 먼저 실행하기
 
-macOS나 Linux에서 Node.js 26과 npm을 준비하고 저장소를 내려받은 뒤 프로젝트 폴더에서 실행합니다.
+서버에 Node.js 26과 npm을 준비합니다. [GitHub Releases](https://github.com/movingwoo/padux/releases)에서
+macOS는 `padux-macos.zip`, Linux는 `padux-linux.tar.gz`를 받아 압축을 풉니다.
+압축을 푼 `padux` 폴더 또는 저장소를 내려받은 폴더에서 실행합니다.
 
 ```sh
 ./install.sh

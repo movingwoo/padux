@@ -7,7 +7,19 @@ side by side, with separate disks and resource settings. Only one guest runs at 
 
 **Every pull request must have an English title and an English body.** This applies to drafts and
 updates, including summaries, test results, and known limitations. Explain what changed, why it
-matters, and how you verified it.
+matters, and how you verified it. After creating or editing a PR, read back the title and body
+on GitHub and check that both are in English.
+
+## Releases and GitHub Actions
+
+- Attach both `padux-macos.zip` and `padux-linux.tar.gz` to each published GitHub Release. Both
+  archives must contain the executable `padux/install.sh`, source and npm lockfile. The host builds
+  the app with Node.js and npm and keeps its signing key and relay password locally.
+- Keep [verification and packaging](.github/workflows/check.yml) read-only. Test the extracted
+  ZIP on macOS and the tarball on Linux. Require verification and both installer checks to pass
+  before attaching either file to a release.
+- Only the release upload job gets `contents: write`. Pushes, pull requests and manual checks
+  must never publish a release or change its assets. See the [release procedure](docs/development.md#github-releases).
 
 ## Where to work
 
@@ -15,7 +27,7 @@ matters, and how you verified it.
 - `src/guest/` handles Linux boot and shutdown, files, resource usage, and development tools.
 - `src/core/` manages persistent state, disk access, authentication, and signed updates.
 - `src/main.tsx`, `src/sw.ts`, and `public/_headers` control first launch and offline startup.
-- `relay/` contains the test adapter for the [private relay protocol](docs/relay.md).
+- `relay/` handles login, sessions and the [private Wisp relay](docs/relay.md).
 - `scripts/` contains asset pins, build signing, and deployment staging.
 
 ## Development and verification
