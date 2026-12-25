@@ -87,7 +87,11 @@ export function trialFrame() {
   function receive(e: MessageEvent) {
     if (e.origin !== location.origin || e.source !== parent || e.data?.type !== "padux-run") return
     window.removeEventListener("message", receive)
-    const done = (error?: string) => parent.postMessage({ type: "padux-done", error }, location.origin)
+    // Avoid a tail call. WebKit otherwise attributes the message to the parent,
+    // which correctly rejects a completion that did not come from the trial frame.
+    const done = (error?: string) => {
+      parent.postMessage({ type: "padux-done", error }, location.origin)
+    }
     // A version 1 parent sends its low-resource setting on the first upgrade.
     runTrial(
       e.data.slot,

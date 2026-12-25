@@ -13,5 +13,5 @@
     "erasableSyntaxOnly": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "relay", "tests", "*.ts"]
+  "include": ["src", "relay", "scripts/*.ts", "tests", "*.ts"]
 }

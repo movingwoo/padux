@@ -8,6 +8,8 @@
   },
   "scripts": {
     "assets": "node scripts/assets.mjs",
+    "deps:update": "node scripts/dependencies.ts",
+    "deps:pr": "node scripts/dependency-pr.mjs",
     "dev": "npm run build && vite preview",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

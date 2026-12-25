@@ -1,4 +1,5 @@
 import type { Program } from "../guest/programs.ts"
+import type { GitHubInfo } from "./version.ts"
 import { imageFor, type Release } from "./release.ts"
 import { defaultResources, validateResources, type Distro, type Resources } from "./resources.ts"
 export type Checks = Partial<Record<Program, { ok: boolean; at: number }>>
@@ -19,6 +20,7 @@ export interface State {
   staged?: Release
   highest: number
   checked?: number
+  github?: GitHubInfo | null
   last?: { at: number; stage: string; number: number; ok: boolean }
   online?: boolean
   low?: boolean

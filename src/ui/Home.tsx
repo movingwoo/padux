@@ -1,4 +1,4 @@
-import { distros, names, versions, type Distro } from "../core/resources.ts"
+import { distros, imageSizes, names, versions, type Distro } from "../core/resources.ts"
 import { ResourceFields, type AllocationProps } from "./Resources.tsx"
 import {
   ArrowRight,
@@ -201,10 +201,10 @@ export function Home({
               : ready
                 ? "외부 연결 없이 로컬 디스크로 부팅합니다."
                 : s.active
-                  ? distro === "alpine"
-                    ? "Alpine 이미지 3.9 MiB를 추가로 받습니다."
-                    : "Debian 이미지 74.2 MiB를 추가로 받습니다."
-                  : "최초 설치 시 약 " + (distro === "debian" ? "92" : "21") + " MiB를 다운로드합니다."}
+                  ? names[distro] + " 이미지 " + bytes(imageSizes[distro]) + "를 추가로 받습니다."
+                  : "최초 설치 시 약 " +
+                    Math.ceil(imageSizes[distro] / 1048576 + 17) +
+                    " MiB를 다운로드합니다."}
           </p>
           {problems.length > 0 && <Note warn>{problems.join(" · ")}</Note>}
           {login && online ? (

@@ -1,7 +1,10 @@
+import pins from "../../scripts/pins.json" with { type: "json" }
+
 export const distros = ["debian", "alpine"] as const
 export type Distro = (typeof distros)[number]
 export const names = { debian: "Debian", alpine: "Alpine" }
-export const versions = { debian: "13.7", alpine: "3.24.4" }
+export const versions = { debian: pins.distro.split("-")[1], alpine: pins.alpine.distro.split("-")[1] }
+export const imageSizes = { debian: pins.size, alpine: pins.alpine.size }
 export const GiB = 1024 ** 3
 export type Resources = { cpus: number; memoryMiB: number; diskGiB: number }
 export const cpuChoices = Array.from({ length: 16 }, (_, i) => i + 1)

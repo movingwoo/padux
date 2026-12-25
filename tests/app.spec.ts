@@ -1,4 +1,6 @@
 import { test, expect, webkit, type Page } from "@playwright/test"
+import { once } from "node:events"
+import { paduxServer } from "../scripts/serve.ts"
 import pins from "../scripts/pins.json" with { type: "json" }
 
 const build = Number(process.env.PADUX_RELEASE || pins.release)
@@ -104,7 +106,7 @@ test("fresh install, range, PTY, Korean files, split, lock, offline cold boot", 
       invalid.status,
     ]
   })
-  expect(checks).toEqual([true, 200, "77791232", 206, "bytes 16-23/77791232", true, 8, 416])
+  expect(checks).toEqual([true, 200, String(pins.size), 206, "bytes 16-23/" + pins.size, true, 8, 416])
   const other = await context.newPage()
   await other.goto("/")
   await btn(other, "시작하기").click()
@@ -278,7 +280,7 @@ test("WebKit persistent profile boots Debian offline", async ({ baseURL }, info)
     await btn(p, "설치하고 시작").click()
     await expect(p.locator(".terminal")).toContainText("~/Projects")
     await shell(p, "echo linux-$(uname -m) > persist.txt; cat /etc/alpine-release")
-    await expect(p.locator(".terminal")).toContainText("3.24.4")
+    await expect(p.locator(".terminal")).toContainText(pins.alpine.distro.split("-")[1])
     await btn(p, "실시간 자원 사용량").click()
     await expect(p.getByText("1 CPU · 768 MiB")).toBeVisible()
     await expect(p.getByRole("meter", { name: "CPU" })).toHaveAttribute("aria-valuenow", /^\d+$/)
@@ -345,12 +347,41 @@ test("backup imports to a different disk and can be rolled back", async ({ page:
   expect(errors).toEqual([])
 })
 
+test("a GitHub release alone cannot stage a build or affect offline data", async ({ page: p, context }) => {
+  let checks = 0
+  await context.route("**/updates/github.json", (route) => {
+    checks++
+    return route.fulfill({ json: { version: "0.1.0", ready: checks > 1 } })
+  })
+  await install(p)
+  await shell(p, "echo linux-$(uname -m) > persist.txt; cat persist.txt")
+  await expect(p.locator(".terminal")).toContainText("linux-aarch64")
+  await stop(p)
+  expect(checks).toBe(0)
+  await btn(p, "온라인").click()
+  await btn(p, "설정").click()
+  await p.getByRole("button", { name: /업데이트/ }).click()
+  const dialog = p.getByRole("dialog")
+  await btn(p, "업데이트 확인").click()
+  await expect(dialog).toContainText("Padux v0.1.0")
+  await expect(dialog).toContainText("설치 파일을 준비 중")
+  await btn(p, "업데이트 확인").click()
+  await expect(dialog).toContainText("./install.sh --update")
+  await expect(dialog.getByRole("button", { name: /업데이트 준비/ })).toHaveCount(0)
+  await btn(p, "닫기").click()
+  await btn(p, "오프라인").click()
+  await offline(p)
+  await stop(p)
+  expect(checks).toBe(2)
+})
+
 async function stageNext(p: Page) {
   const context = p.context()
   const downloads: string[] = []
   const { readFileSync } = await import("node:fs")
   const envelope = JSON.parse(readFileSync(".cache/next/updates/stable.json", "utf8"))
   const release = JSON.parse(envelope.payload)
+  await context.route("**/updates/github.json", (route) => route.fulfill({ status: 503 }))
   await context.route("**/updates/stable.json", (route) => route.fulfill({ json: envelope }))
   for (const f of [...release.files, release.alpine]) {
     await context.route("**" + f.url, (route) => {
@@ -366,6 +397,55 @@ async function stageNext(p: Page) {
   await p.getByRole("button", { name: /업데이트 준비/ }).click()
   return downloads
 }
+
+test("WebKit accepts the trial frame's signed update and reopens the Alpine disk offline", async ({}, info) => {
+  // WebKit can bypass Playwright routes for requests made under the service worker.
+  // Restart the real host on the same origin with a signed candidate instead.
+  const status = async () => ({ version: "0.1.1", ready: true })
+  let host = paduxServer("dist", "12345678", status).listen(0, "127.0.0.1")
+  await once(host, "listening")
+  const address = host.address()
+  if (!address || typeof address === "string") throw Error("Missing HTTP address")
+  const ctx = await webkit.launchPersistentContext(info.outputPath("webkit-update"), {
+    baseURL: "http://127.0.0.1:" + address.port,
+  })
+  try {
+    const p = await ctx.newPage()
+    const errors = observe(p)
+    await p.goto("/")
+    await btn(p, "Alpine").click()
+    await btn(p, "설치하고 시작").click()
+    await expect(p.locator(".terminal")).toContainText("~/Projects", { timeout: 60000 })
+    await shell(p, "echo linux-$(uname -m) > persist.txt; cat persist.txt")
+    await expect(p.locator(".terminal")).toContainText("linux-aarch64")
+    await stop(p)
+    await btn(p, "온라인").click()
+    await btn(p, "설정").click()
+    await p.getByRole("button", { name: /업데이트/ }).click()
+    await btn(p, "업데이트 확인").click()
+    await expect(p.getByRole("dialog")).toContainText("./install.sh --update")
+    await host[Symbol.asyncDispose]()
+    host = paduxServer(".cache/next", "12345678", status).listen(address.port, "127.0.0.1")
+    await once(host, "listening")
+    await btn(p, "업데이트 확인").click()
+    await p.getByRole("button", { name: /업데이트 준비/ }).click()
+    await btn(p, "저장 후 재시작").click()
+    await expect(p.getByRole("dialog")).toBeHidden({ timeout: 60000 })
+    await btn(p, "오프라인").click()
+    await btn(p, "설정").click()
+    await p.getByRole("button", { name: /업데이트/ }).click()
+    await expect(
+      p.getByRole("dialog").getByText(new RegExp(`^Padux(?: v[0-9.]+)? #${build + 1}$`)),
+    ).toBeVisible()
+    await btn(p, "닫기").click()
+    await offline(p)
+    await stop(p)
+    expect(errors).toEqual([])
+  } finally {
+    await ctx.close()
+    host.close()
+  }
+})
 
 test("closing a tab during candidate startup retains the previous release and project", async ({
   page: p,
@@ -386,7 +466,7 @@ test("closing a tab during candidate startup retains the previous release and pr
   await btn(next, "설정").click()
   const settings = next.getByRole("dialog")
   await settings.getByRole("button", { name: /업데이트/ }).click()
-  await expect(settings.getByText(new RegExp(`^Padux #${build} `))).toBeVisible()
+  await expect(settings.getByText(new RegExp(`^Padux(?: v[0-9.]+)? #${build}$`))).toBeVisible()
   await btn(next, "닫기").click()
   await offline(next)
   await stop(next)
@@ -581,7 +661,7 @@ test("Alpine standalone install, live resource meters, disk growth and offline i
   await expect(p.locator(".terminal")).toContainText("~/Projects", { timeout: 60000 })
   expect(fetched).toEqual([release.alpine.url])
   await shell(p, "cat /etc/alpine-release; echo alpine-$(uname -m) > who.txt; cat who.txt")
-  await expect(p.locator(".terminal")).toContainText("3.24.4")
+  await expect(p.locator(".terminal")).toContainText(pins.alpine.distro.split("-")[1])
   await expect(p.locator(".terminal")).toContainText("alpine-aarch64")
   await btn(p, "실시간 자원 사용량").click()
   const meters = p.getByRole("meter")

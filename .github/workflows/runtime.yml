@@ -1,0 +1,38 @@
+name: Check Linux runtime updates
+on:
+  schedule:
+    - cron: '23 21 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '26'
+      - name: Check npm and the matching unkernel release
+        id: deps
+        run: |
+          npm run deps:update
+          git diff -- package.json package-lock.json scripts/pins.json > "$RUNNER_TEMP/runtime.patch"
+          if test -s "$RUNNER_TEMP/runtime.patch"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify the candidate on both guests
+        if: steps.deps.outputs.changed == 'true'
+        run: |
+          npm ci
+          npx playwright install chromium --only-shell
+          npx playwright install webkit
+          npm run check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.deps.outputs.changed == 'true'
+        with:
+          name: runtime-update
+          path: ${{ runner.temp }}/runtime.patch
