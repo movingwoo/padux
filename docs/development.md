@@ -4,6 +4,42 @@
 
 아래 명령은 저장소 루트에서 실행합니다.
 
+## HTTP 서버 실행
+
+macOS나 Linux에서 Node.js 26과 npm을 준비한 뒤 실행합니다.
+
+```sh
+./install.sh
+```
+
+의존성을 설치하고 앱을 빌드한 뒤 서명과 해시를 확인합니다. 한 프로세스에서 `bundle/`의 정적 파일, 로그인 경로 `/auth/`, [Wisp 중계](relay.md) 경로 `/wisp/`를 제공합니다.
+기본 주소는 `http://127.0.0.1:8080/`입니다. `Ctrl+C`로 둘 다 종료하고 같은 빌드를 다시 띄울 때는 `node scripts/serve.ts`를 실행하세요.
+
+같은 컴퓨터에서는 이 주소로 설치하고 오프라인으로 부팅할 수 있습니다. iPad에서는 [서비스 워커 등록을 위해 HTTPS가 필요합니다](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). HTTPS는 서버 외부에서 설정하세요. 사이트 루트와 `/wisp/`의 WebSocket 요청을 같은 HTTP 포트로 전달하고 [원래 호스트와 응답 헤더를 보존](relay.md#https-연결)하세요.
+
+필요하면 `HOST`와 `PORT` 환경 변수로 수신 주소와 포트를 바꿀 수 있습니다. HTTP 포트는 신뢰하는 HTTPS 프록시에서만 접근할 수 있도록 제한하세요. 재시작할 때도 같은 환경 변수를 사용합니다.
+
+기본 서명키는 개발용입니다. 운영 배포 시 첫 실행부터 [배포용 서명키와 빌드 번호](#빌드와-배포)를 지정하세요. 예를 들어 `PADUX_KEY=/secure/padux.pem PADUX_RELEASE=5 ./install.sh`로 실행합니다.
+
+## GitHub Releases
+
+[릴리스](https://github.com/movingwoo/padux/releases)에 첨부되는 두 파일은 같은 커밋의 설치용 소스입니다. macOS에서는 `padux-macos.zip`, Linux에서는 `padux-linux.tar.gz`를 선택합니다. 새 폴더에 압축을 풀고 `padux`에서 [설치 스크립트](#http-서버-실행)를 실행하세요. 첫 설치에는 Node.js 26, npm과 인터넷 연결이 필요합니다.
+
+압축 파일에는 실행 권한이 있는 `install.sh`, 소스, npm 잠금 파일과 문서가 들어 있습니다. 빌드 결과, Linux 이미지, 의존성, 서명키와 중계 비밀번호는 포함하지 않습니다. 기존 서버를 업데이트할 때는 같은 서명키와 기존 배포 파일을 보존하세요. [빌드와 배포](#빌드와-배포)에서 키 설정과 빌드 번호를 확인할 수 있습니다.
+
+### GitHub Actions 실행 조건
+
+| 이벤트 | 실행 내용 |
+| --- | --- |
+| 푸시 및 태그 푸시 | macOS에서 의존성 검사, 테스트, 빌드와 서명 검증을 실행합니다. |
+| 풀 리퀘스트 | 기본 검증에 더해 macOS에서 ZIP, Ubuntu에서 tar.gz를 풀고 각각 `./install.sh`로 HTTP 서버와 중계 로그인 화면을 확인합니다. |
+| 수동 실행 | 풀 리퀘스트와 같은 검사를 실행하고 두 파일을 실행 결과에 보관합니다. `live`를 선택하면 두 배포판의 네트워크 테스트도 실행합니다. |
+| 릴리스 게시 | 정식 릴리스와 사전 릴리스 모두 검증과 두 설치 시험을 통과한 뒤 해당 릴리스에 두 파일을 첨부합니다. |
+
+프로젝트 소유자가 버전을 정하면 이 워크플로가 포함된 커밋을 대상으로 GitHub에서 릴리스를 게시합니다. [Actions](https://github.com/movingwoo/padux/actions/workflows/check.yml)의 `publish` 작업에만 `contents: write` 권한을 부여합니다. 초안 저장이나 태그 푸시만으로는 파일을 첨부하지 않습니다.
+
+업로드가 중단되면 해당 실행에서 실패한 작업을 다시 실행하세요. 같은 이름과 SHA-256을 가진 파일은 건너뛰고 누락된 파일만 첨부합니다. 기존 파일의 해시가 다르면 덮어쓰지 않고 중단합니다.
+
 ## 로컬 실행
 
 Node.js 26과 npm을 사용했습니다. 첫 빌드에서 [고정 릴리스](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6)의 Debian과 Alpine 이미지를 다운로드하고 커널과 두 이미지의 SHA-256을 검사합니다. 기기에서는 선택한 배포판의 이미지만 받습니다.

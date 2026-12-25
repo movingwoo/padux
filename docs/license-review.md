@@ -6,7 +6,7 @@ Padux에서 직접 작성한 웹 앱, [중계 어댑터](../relay/contract.ts), 
 
 ## 소스 저장소와 개인 사용
 
-- GitHub 공개 범위는 소스와 문서입니다. [제외 규칙](../.gitignore)으로 `node_modules/`, `.cache/`, `.local/`, `dist/`, `bundle/`을 제외합니다. [CI](../.github/workflows/check.yml)는 빌드와 검증을 수행하며 배포물을 게시하지 않습니다.
+- [GitHub Releases](development.md#github-releases)에는 macOS와 Linux용 설치 스크립트, 소스, 문서와 MIT 라이선스를 담은 압축 파일을 각각 첨부합니다. `node_modules/`, `.cache/`, `.local/`, `dist/`, `bundle/`은 제외합니다. 각 서버가 설치 시 의존성과 배포판 이미지를 받아 직접 빌드합니다.
 - `npm ci`가 커널을 포함한 npm 패키지를 설치합니다. [빌드 스크립트](../scripts/assets.mjs)는 [unkernel 릴리스](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6)에서 Debian과 Alpine 이미지를 받아 커널과 두 이미지의 해시를 검사합니다. 설치 기기는 선택한 배포판의 이미지만 받습니다.
 - 본인만 사용하는 VPN 내부 서버에서 본인 기기로 실행하는 것만으로 GPL 대응 소스를 일반에 공개할 의무가 생기지는 않습니다. [GPLv2 §0](https://opensource.org/license/gpl-2.0)과 [GPLv3 §2](https://opensource.org/license/gpl-3-0)를 참고하세요.
 

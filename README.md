@@ -22,7 +22,7 @@ Debian과 Alpine의 기본 이미지는 읽기 전용입니다.
 ## iPad에 처음 설치하기
 
 Padux가 배포된 HTTPS 주소가 필요합니다.  
-직접 호스팅하려면 [배포 안내](docs/development.md#빌드와-배포)를 참고하세요.  
+직접 호스팅하려면 [서버에서 `./install.sh`를 실행](docs/development.md#http-서버-실행)하고 HTTPS 주소를 연결하세요.
 배포 전에도 [컴퓨터에서 먼저 실행](#컴퓨터에서-먼저-실행하기)해 볼 수 있습니다.
 
 | 배포판 | 첫 설치 | 추천 용도 |
@@ -36,7 +36,8 @@ Padux가 배포된 HTTPS 주소가 필요합니다.
 4. **오프라인**을 선택하고 **설치하고 시작**을 누릅니다. 터미널에 `~/Projects`가 보이면 설치가 끝납니다.
 
 **오프라인**을 선택해도 첫 설치에는 배포판을 내려받기 위해 인터넷 연결이 필요합니다.  
-설치 후 Linux에서 인터넷을 사용하려면 [개인 중계](docs/relay.md)가 필요합니다.
+`./install.sh`로 설치하면 Linux의 인터넷 연결을 담당하는 [Wisp 개인 중계](docs/relay.md)도 함께 실행됩니다.
+패키지를 받거나 Git·Codex를 사용하려면 [온라인으로 부팅](docs/guide.md#개인-중계와-도구)하세요.
 
 작업을 마치면 전원 메뉴에서 **저장 후 종료**를 누르세요.  
 다음에는 **시작하기**로 열 수 있습니다.  
@@ -44,15 +45,17 @@ Padux가 배포된 HTTPS 주소가 필요합니다.
 
 ## 컴퓨터에서 먼저 실행하기
 
-Node.js 26과 npm을 준비하고 저장소를 내려받은 뒤 프로젝트 폴더에서 실행합니다.
+서버에 Node.js 26과 npm을 준비합니다. [GitHub Releases](https://github.com/movingwoo/padux/releases)에서
+macOS는 `padux-macos.zip`, Linux는 `padux-linux.tar.gz`를 받아 압축을 풉니다.
+압축을 푼 `padux` 폴더 또는 저장소를 내려받은 폴더에서 실행합니다.
 
 ```sh
-npm ci
-npm run dev
+./install.sh
 ```
 
 첫 빌드에서는 Debian과 Alpine 이미지를 모두 내려받습니다.  
-같은 컴퓨터의 브라우저에서 터미널에 표시된 `localhost` 주소를 열고 위 3단계부터 진행하세요.
+같은 컴퓨터의 브라우저에서 [http://127.0.0.1:8080](http://127.0.0.1:8080/)을 열고 위 3단계부터 진행하세요.
+서버를 종료하려면 터미널에서 `Ctrl+C`를 누르세요.
 
 [사용법과 백업](docs/guide.md) · [개발과 배포](docs/development.md) · [검증 기록](docs/verification.md) · [변경 이력](CHANGELOG.md)
 
