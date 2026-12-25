@@ -3,6 +3,7 @@ import { GiB, names, validateResources, type Resources, type Distro } from "./co
 import { ResourceFields, UsageButton, UsagePanel, useUsage } from "./ui/Resources.tsx"
 import { useCallback, useEffect, useReducer, useRef, useState } from "react"
 import {
+  AppWindow,
   ArrowLeftRight,
   ArrowUpRight,
   Box,
@@ -23,7 +24,6 @@ import {
   RotateCcw,
   Save,
   Settings,
-  SquareTerminal,
   Upload,
   WifiOff,
   Wrench,
@@ -54,7 +54,7 @@ import { Files } from "./ui/Files.tsx"
 import { Tools } from "./ui/Tools.tsx"
 import { Workspace } from "./ui/Workspace.tsx"
 import { initial, layout, type Tab } from "./ui/layout.ts"
-import { labels, Note, Row, SaveFile, Switch, type Panel, type Run } from "./ui/shared.tsx"
+import { labels, Note, Row, SaveFile, Switch, TabIcon, type Panel, type Run } from "./ui/shared.tsx"
 
 function text(e: unknown) {
   return e instanceof Error ? e.message : String(e)
@@ -304,14 +304,21 @@ export function App() {
   function terminal(cwd = project) {
     open(freshTab("터미널 " + ++sequence.current, cwd))
   }
+  function preview() {
+    open({ ...freshTab("웹 미리보기"), kind: "preview" })
+  }
   function closeTab(id: string) {
     const tab = windows.tabs.find((t) => t.id === id)
-    if (tab?.gui)
+    if (tab?.kind === "gui")
       gui.current?.wl
         .windows()
         .find((w) => w.key === id)
         ?.close()
-    else if (tab?.ended || window.confirm("터미널 세션과 실행 중인 작업을 종료하시겠습니까?"))
+    else if (
+      tab?.kind === "preview" ||
+      tab?.ended ||
+      window.confirm("터미널 세션과 실행 중인 작업을 종료하시겠습니까?")
+    )
       dispatch({ type: "remove", id })
   }
   function pick(d: Distro) {
@@ -603,6 +610,9 @@ export function App() {
                   <button className="icon" aria-label="개발 도구" onClick={() => setPanel("tools")}>
                     <Wrench />
                   </button>
+                  <button className="icon wide" aria-label="웹 미리보기" onClick={preview}>
+                    <AppWindow />
+                  </button>
                   <button
                     className="icon wide"
                     aria-label={windows.slots.length === 2 ? "전체 화면" : "화면 분할"}
@@ -710,7 +720,17 @@ export function App() {
                   )}
                 </div>
               )}
-              {!guest.recovery && link("tools", <Box />)}
+              {!guest.recovery && (
+                <>
+                  <button className="item" onClick={preview}>
+                    <span>
+                      <AppWindow />웹 미리보기
+                    </span>
+                    <Plus />
+                  </button>
+                  {link("tools", <Box />)}
+                </>
+              )}
               <h3>열린 창 · {windows.tabs.length}</h3>
               {windows.tabs.map((t) => (
                 <div key={t.id} className="session">
@@ -721,7 +741,7 @@ export function App() {
                       setPanel(undefined)
                     }}
                   >
-                    {t.gui ? <Monitor /> : <SquareTerminal />}
+                    <TabIcon kind={t.kind} />
                     <span>{t.title}</span>
                     {t.ended ? <small>종료</small> : t.id === windows.focus ? <Check /> : null}
                   </button>

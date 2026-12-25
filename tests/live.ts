@@ -18,6 +18,7 @@ import { contract } from "../relay/contract.ts"
 import { toolScript } from "../src/guest/programs.ts"
 import { halt } from "../src/guest/linux.ts"
 import { command } from "../src/guest/files.ts"
+import { previewClient, previewURL } from "../src/guest/preview.ts"
 
 const alpine = process.env.PADUX_DISTRO === "alpine"
 const base = await mkdtemp(join(tmpdir(), "padux-live-"))
@@ -103,6 +104,15 @@ try {
   if (alpine) await run(vm, 'git log -1 --oneline; test -z "$(git status --porcelain)"; codex --version')
   else {
     await run(vm, toolScript("offline"))
+    await run(
+      vm,
+      `docker run --pull=never --rm -d --name padux-web -p 8080:80 busybox:1.37 sh -c 'echo padux-web > index.html; httpd -f -p 80'`,
+    )
+    const load = previewClient(vm, AbortSignal.timeout(15000))
+    const page = await load(previewURL("8080"))
+    assert.equal(page.status, 200)
+    assert.equal(new TextDecoder().decode(page.body).trim(), "padux-web")
+    await run(vm, "docker stop padux-web")
     await run(
       vm,
       'git log -1 --oneline; test -z "$(git status --porcelain)"; codex --version; foot --version',

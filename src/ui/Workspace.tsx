@@ -7,8 +7,6 @@ import {
   ChevronsLeftRight,
   Maximize2,
   Plus,
-  SquareTerminal,
-  Monitor,
   Keyboard,
   ChevronDown,
   X,
@@ -17,6 +15,8 @@ import { desktop, type Desktop, type GuiRect } from "../guest/gui.ts"
 import { guiReady, type Guest } from "../guest/linux.ts"
 import { visible, type Layout, type Action, type Tab } from "./layout.ts"
 import { Terminal, type Control } from "./Terminal.tsx"
+import { Preview } from "./Preview.tsx"
+import { TabIcon } from "./shared.tsx"
 
 type Props = {
   guest: Guest
@@ -83,7 +83,7 @@ export function Workspace({
           type: "windows",
           windows: wl
             .windows()
-            .map((w) => ({ id: w.key, title: w.title || w.appId || "Wayland", gui: true })),
+            .map((w) => ({ id: w.key, title: w.title || w.appId || "Wayland", kind: "gui" })),
         })
       },
       error,
@@ -157,7 +157,7 @@ export function Workspace({
                     launcher()
                   }}
                 >
-                  {tab.gui ? <Monitor /> : <SquareTerminal />}
+                  <TabIcon kind={tab.kind} />
                   <span>{tab.title}</span>
                   {tab.ended && <small>종료</small>}
                   <ChevronDown />
@@ -180,7 +180,15 @@ export function Workspace({
                   </button>
                 )}
               </div>
-              {!tab.gui && (
+              {tab.kind === "preview" && (
+                <Preview
+                  guest={guest}
+                  focus={() => focus(tab.id)}
+                  active={active && show}
+                  title={(title) => dispatch({ type: "title", id: tab.id, title })}
+                />
+              )}
+              {!tab.kind && (
                 <Terminal
                   guest={guest}
                   tab={tab}
@@ -237,7 +245,7 @@ export function Workspace({
           </div>
         )}
       </main>
-      {!current?.gui && current && !current.ended && (
+      {current && !current.kind && !current.ended && (
         <div className="keys" onPointerDown={(e) => e.preventDefault()}>
           <button aria-label="키보드" onClick={() => controls.current.get(s.focus)?.focus()}>
             <Keyboard />

@@ -1,6 +1,11 @@
-import { Download, Share, AlertTriangle, Check, X } from "lucide-react"
+import { AppWindow, Download, Monitor, Share, SquareTerminal, AlertTriangle, Check, X } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { bytes } from "../core/install.ts"
+import type { Tab } from "./layout.ts"
+
+export function TabIcon({ kind }: Pick<Tab, "kind">) {
+  return kind === "preview" ? <AppWindow /> : kind === "gui" ? <Monitor /> : <SquareTerminal />
+}
 
 export type Run = (label: string, work: () => Promise<void>) => Promise<void>
 export type Panel = "sessions" | "files" | "settings" | "tools" | "updates" | "power" | "network"
