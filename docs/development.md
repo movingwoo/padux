@@ -84,4 +84,4 @@ npm run check
 
 `npm run check`는 Node 통합 테스트, 타입 검사, 앱 빌드, 업데이트 시험 빌드, Playwright를 순서대로 실행합니다. [업데이트 시험 빌드](../scripts/fixture.mjs)는 앱의 내부 빌드 번호에 1을 더해 `.cache/next/`에 생성합니다. 이때 기본 개발용 환경 변수를 사용하고 테스트 중에는 `dist/`를 다시 빌드하지 마세요.
 
-`npm run test:live`는 별도 네트워크 통합 테스트입니다. 수백 MiB를 다운로드하고 임시 Debian 게스트에서 APT, Git 커밋, Docker, Codex 버전과 샌드박스를 검사합니다. 네트워크를 제거하고 재부팅한 뒤 프로젝트와 컨테이너 볼륨을 다시 확인합니다. `PADUX_DISTRO=alpine npm run test:live`는 Alpine에서 APK, Git, Codex CLI와 샌드박스를 검증합니다. 두 시험 모두 사용자 OpenAI 계정을 사용하지 않습니다. CI 수동 실행 시에도 선택할 수 있습니다.
+`npm run test:live`는 별도 네트워크 통합 테스트입니다. 수백 MiB를 다운로드하고 임시 Debian 게스트에서 APT, Git 커밋, Docker, Codex 버전과 샌드박스를 검사합니다. 네트워크를 제거하고 재부팅한 뒤 프로젝트와 컨테이너 볼륨을 다시 확인하고, [웹 미리보기](guide.md#웹-미리보기)에서 사용하는 HTTP 클라이언트로 BusyBox 컨테이너의 웹 서버 응답을 검사합니다. `PADUX_DISTRO=alpine npm run test:live`는 Alpine에서 APK, Git, Codex CLI와 샌드박스를 검증합니다. 두 시험 모두 사용자 OpenAI 계정을 사용하지 않습니다. CI 수동 실행 시에도 선택할 수 있습니다.

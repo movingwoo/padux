@@ -154,6 +154,99 @@ test("fresh install, range, PTY, Korean files, split, lock, offline cold boot", 
   expect(sent).toEqual([])
 })
 
+// Debian includes Perl. Keep the whole HTTP fixture in the offline guest.
+const webService = String.raw`
+  $s = IO::Socket::INET->new(LocalAddr=>"127.0.0.1", LocalPort=>8080, Listen=>10) or die $!;
+  $| = 1;
+  print "preview-ready\n";
+  while ($c = $s->accept) {
+    $request = <$c>;
+    while (<$c>) { last if /^\r?$/ }
+    ($path) = $request =~ m{GET (\S+)};
+    ($type, $body) =
+      $path eq "/" ? ("text/html", q{
+        <link rel="stylesheet" href="assets/site.css">
+        <h1>Guest service</h1><span id="result"></span>
+        <a href="/next?x=1">Next</a><a href="https://example.org/escape">External</a>
+        <script src="/app.js"></script>
+        <form action="/find"><input name="q" value="one"><button>Find</button></form>
+        <img src="/logo.svg"><img src="https://example.org/escape">
+      }) :
+      $path eq "/assets/site.css" ? ("text/css", "h1{color:blue}") :
+      $path eq "/logo.svg" ? ("image/svg+xml", q{<svg xmlns="http://www.w3.org/2000/svg" width="41" height="41"/>}) :
+      $path eq "/app.js" ? ("text/javascript", q{
+        fetch("/api").then(r=>r.text()).then(text=>document.getElementById("result").textContent=text)
+      }) : ("text/plain", "Request: $path");
+    $status = $path eq "/missing" ? "404 Not Found" : "200 OK";
+    print $c "HTTP/1.1 $status\r\nContent-Type: $type\r\nConnection: close\r\n\r\n$body";
+    close $c;
+  }
+`
+
+test("offline guest web preview, navigation, isolation, split and close", async ({ page: p, context }) => {
+  const errors = observe(p)
+  await install(p)
+  await context.setOffline(true)
+  const sent: string[] = []
+  context.on("request", (r) => {
+    if (/localhost:8080|example\.org|\/(auth|wisp)\//.test(r.url())) sent.push(r.url())
+  })
+  await shell(
+    p,
+    "echo " + Buffer.from(webService).toString("base64") + " | base64 -d | perl -MIO::Socket::INET",
+  )
+  await expect(p.locator(".terminal")).toContainText("preview-ready")
+  await btn(p, "화면 분할").click()
+  await p.getByRole("dialog").getByRole("button", { name: "웹 미리보기" }).click()
+  const input = p.getByLabel("서비스 주소")
+  const web = p.frameLocator(".preview iframe").frameLocator("iframe")
+  await expect(p.locator(".terminal")).toBeVisible()
+  await expect(btn(p, "키보드")).toBeHidden()
+  await input.fill("8081")
+  await input.press("Enter")
+  await expect(p.getByRole("alert")).toContainText("연결할 수 없습니다")
+  await btn(p, "8080").click()
+  await expect(web.getByRole("heading")).toHaveCSS("color", "rgb(0, 0, 255)")
+  await expect(web.locator("#result")).toHaveText("Request: /api")
+  await expect(web.locator("img").first()).toHaveJSProperty("naturalWidth", 41)
+  await expect(p.getByText("HTTP 200")).toBeVisible()
+  expect(
+    await web.locator("body").evaluate(() => {
+      try {
+        return window.top!.document.title
+      } catch {
+        return window.origin
+      }
+    }),
+  ).toBe("null")
+  await web.getByText("External").click()
+  await expect(p.getByRole("alert")).toBeVisible()
+  await web.getByText("Next").click()
+  await expect(web.locator("pre")).toHaveText("Request: /next?x=1")
+  await expect(input).toHaveValue("http://localhost:8080/next?x=1")
+  await btn(p, "뒤로").click()
+  await expect(web.getByText("Next")).toBeVisible()
+  await btn(p, "앞으로").click()
+  await expect(web.locator("pre")).toHaveText("Request: /next?x=1")
+  await btn(p, "뒤로").click()
+  await web.getByText("Find").click()
+  await expect(web.locator("pre")).toHaveText("Request: /find?q=one")
+  await expect(btn(p, "앞으로")).toBeDisabled()
+  await input.fill("127.0.0.1:8080/missing")
+  await btn(p, "열기").click()
+  await expect(p.getByText("HTTP 404")).toBeVisible()
+  await btn(p, "새로고침").click()
+  await expect(web.locator("pre")).toHaveText("Request: /missing")
+  await p.setViewportSize({ width: 720, height: 780 })
+  await expect(input).toBeInViewport()
+  await p.locator(".focused").getByRole("button", { name: "창 닫기" }).click()
+  await expect(p.locator(".preview")).toHaveCount(0)
+  await expect(btn(p, "키보드")).toBeVisible()
+  await stop(p)
+  expect(sent).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test("WebKit persistent profile boots Debian offline", async ({ baseURL }, info) => {
   const ctx = await webkit.launchPersistentContext(info.outputPath("webkit"), {
     baseURL,
@@ -192,6 +285,22 @@ test("WebKit persistent profile boots Debian offline", async ({ baseURL }, info)
     await btn(p, "닫기").click()
     await stop(p)
     await offline(p)
+    const handler = String.raw`#!/bin/sh
+while read -r line && [ "$line" != "$(printf '\r')" ]; do :; done
+printf 'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<h1>Alpine HTTP</h1>'`
+    await shell(
+      p,
+      "echo " +
+        Buffer.from(handler).toString("base64") +
+        " | base64 -d > serve; chmod +x serve; nc -l -p 8000 -e ./serve & until grep -q ':1F40 ' /proc/net/tcp; do sleep .1; done; echo ready-$((8000))",
+    )
+    await expect(p.locator(".terminal")).toContainText("ready-8000")
+    await btn(p, "웹 미리보기").click()
+    await btn(p, "8000").click()
+    await expect(p.frameLocator(".preview iframe").frameLocator("iframe").getByRole("heading")).toHaveText(
+      "Alpine HTTP",
+    )
+    await btn(p, "창 닫기").click()
     await stop(p)
     expect(errors).toEqual([])
   } finally {

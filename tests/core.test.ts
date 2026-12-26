@@ -243,7 +243,7 @@ test("split, swap, hidden window lifecycle, rotation and focus", () => {
   assert.deepEqual(visible(s, 600), ["two"])
   s = layout(s, { type: "swap" })
   assert.deepEqual(visible(s, 1024), ["two", "one"])
-  s = layout(s, { type: "windows", windows: [{ id: "gui", title: "Foot", gui: true }] })
+  s = layout(s, { type: "windows", windows: [{ id: "gui", title: "Foot", kind: "gui" }] })
   assert.deepEqual(s.slots, ["gui", "one"])
   assert.equal(s.tabs.length, 3)
   s = layout(s, { type: "windows", windows: [] })

@@ -2,7 +2,7 @@ import type { Program } from "../guest/programs.ts"
 export type Tab = {
   id: string
   title: string
-  gui?: boolean
+  kind?: "gui" | "preview"
   cwd?: string
   file?: string
   args?: string[]
@@ -20,6 +20,7 @@ export const initial: Layout = { tabs: [], slots: [], focus: "", splitNext: fals
 export type Action =
   | { type: "show"; id: string }
   | { type: "open"; tab: Tab }
+  | { type: "title"; id: string; title: string }
   | { type: "end" | "remove" | "focus"; id: string }
   | { type: "windows"; windows: Tab[] }
   | { type: "ratio"; value: number }
@@ -43,6 +44,8 @@ export function layout(s: Layout, a: Action): Layout {
     }
     case "open":
       return layout({ ...s, tabs: [...s.tabs, a.tab] }, { type: "show", id: a.tab.id })
+    case "title":
+      return { ...s, tabs: s.tabs.map((t) => (t.id === a.id ? { ...t, title: a.title } : t)) }
     case "end":
       return { ...s, tabs: s.tabs.map((t) => (t.id === a.id ? { ...t, ended: true } : t)) }
     case "remove": {
@@ -60,7 +63,8 @@ export function layout(s: Layout, a: Action): Layout {
     case "windows": {
       let next = s
       for (const t of s.tabs)
-        if (t.gui && !a.windows.some((w) => w.id === t.id)) next = layout(next, { type: "remove", id: t.id })
+        if (t.kind === "gui" && !a.windows.some((w) => w.id === t.id))
+          next = layout(next, { type: "remove", id: t.id })
       for (const win of a.windows) {
         const tab = next.tabs.find((t) => t.id === win.id)
         if (!tab) next = layout(next, { type: "open", tab: win })
