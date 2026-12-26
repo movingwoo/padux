@@ -64,8 +64,8 @@ Report browser, simulator, and physical iPad results separately.
 ## Documentation and versions
 
 Keep [README.md](README.md) focused on first installation. Put technical details in [docs/](docs/).
-The [design](docs/DESIGN.md) describes the original scope. Check the [user guide](docs/guide.md)
-and [verification record](docs/verification.md) for current behavior and tested environments.
+Check the [user guide](docs/guide.md) and [verification record](docs/verification.md) for current
+behavior and tested environments.
 
 Record user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Leave the product
 version unset until the project owner specifies it. `PADUX_RELEASE` is an internal build sequence.

@@ -2,11 +2,18 @@
 
 Padux에서 직접 작성한 웹 앱, [중계 어댑터](../relay/contract.ts), 빌드 스크립트, 테스트와 문서에는 [MIT 라이선스](../LICENSE)를 적용합니다. 소프트웨어의 복사본이나 상당 부분을 재배포할 때는 저작권 표시와 허가 문구를 포함하세요. [MIT 원문](https://opensource.org/license/mit)에 따라 상업적 이용과 수정도 허용됩니다.
 
-외부 코드, 아이콘, 글꼴, 이미지와 화면 캡처에 표시된 제3자 자료에는 각 권리자의 조건이 적용됩니다. 아래 기록은 2026-12-24에 [고정한 구성 요소](../scripts/pins.json)와 [npm 잠금 파일](../package-lock.json)을 기준으로 합니다.
+외부 코드, 아이콘, 글꼴, 이미지와 화면 캡처에 표시된 제3자 자료에는 각 권리자의 조건이 적용됩니다. 이 문서는 [v0.1.0](../CHANGELOG.md)의 [Linux 구성 요소](../scripts/pins.json)와 [npm 잠금 파일](../package-lock.json)을 기준으로 합니다.
+
+| 확인 대상 | 확인할 곳 |
+| --- | --- |
+| macOS·Linux 설치 파일 | [소스와 포함 파일](#소스-저장소와-개인-사용), [개인 중계 의존성](#개인-중계) |
+| 브라우저로 전달되는 앱 | [빌드별 `licenses.txt`](#웹-앱-고지-파일) |
+| Linux 기본 이미지 | [패키지 목록](guest-packages.csv), [조사 범위와 누락 항목](#커널과-배포판-이미지) |
+| 다른 사람에게 제공하는 빌드 | [추가 고지와 대응 소스](#다른-사람에게-빌드를-제공할-경우) |
 
 ## 소스 저장소와 개인 사용
 
-- [GitHub Releases](development.md#github-releases)에는 macOS와 Linux용 설치 스크립트, 소스, 문서와 MIT 라이선스를 담은 압축 파일을 각각 첨부합니다. `node_modules/`, `.cache/`, `.local/`, `dist/`, `bundle/`은 제외합니다. 각 서버가 설치 시 의존성과 배포판 이미지를 받아 직접 빌드합니다.
+- [GitHub Releases](development.md#github-releases)의 `padux-macos.zip`과 `padux-linux.tar.gz`에는 설치 스크립트, 소스, npm 잠금 파일, 문서와 MIT 라이선스가 들어 있습니다. `node_modules/`, `.cache/`, `.local/`, `dist/`, `bundle/`은 제외합니다.
 - `npm ci`가 커널을 포함한 npm 패키지를 설치합니다. [빌드 스크립트](../scripts/assets.mjs)는 [unkernel 릴리스](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6)에서 Debian과 Alpine 이미지를 받아 커널과 두 이미지의 해시를 검사합니다. 설치 기기는 선택한 배포판의 이미지만 받습니다.
 - 본인만 사용하는 VPN 내부 서버에서 본인 기기로 실행하는 것만으로 GPL 대응 소스를 일반에 공개할 의무가 생기지는 않습니다. [GPLv2 §0](https://opensource.org/license/gpl-2.0)과 [GPLv3 §2](https://opensource.org/license/gpl-3-0)를 참고하세요.
 
@@ -19,7 +26,7 @@ Padux에서 직접 작성한 웹 앱, [중계 어댑터](../relay/contract.ts), 
 `npm run build`가 `dist/licenses.txt`를 만듭니다. [고지 생성 코드](../scripts/licenses.mjs)는 Padux의 MIT 전문, Vite가 확인한 JavaScript 패키지의 라이선스, 스타일·글꼴과 일부 내장 코드의 별도 고지를 모읍니다. [릴리스 생성 코드](../scripts/release.mjs)는 이 파일의 크기와 SHA-256을 서명 목록에 포함합니다.
 
 - `npm run stage` 실행 후 `bundle/licenses.txt`에서 최신 빌드의 고지를 확인할 수 있습니다.
-- 웹 서버에서 최신 고지는 `/licenses.txt`, 설치한 빌드의 고지는 `/releases/<빌드 번호>/licenses.txt`로 엽니다. 고지가 포함된 빌드를 설치하면 빌드별 경로는 오프라인에서도 열립니다.
+- 웹 서버에서 최신 고지는 `/licenses.txt`, 설치한 빌드의 고지는 `/releases/<빌드 번호>/licenses.txt`로 엽니다. 예를 들어 **설정 > 업데이트**에 `Padux v0.1.0 #4`가 표시되면 `/releases/4/licenses.txt`를 사용합니다. 설치 후 빌드별 경로는 오프라인에서도 열립니다.
 - 패키지를 교체할 때는 Vite가 수집하지 않는 Worker 전용 모듈, WASM 내부 코드, 글꼴, 스타일 및 추가 고지 파일도 확인하세요.
 
 | 구성 요소 | 라이선스와 고지 |
@@ -32,7 +39,7 @@ Padux에서 직접 작성한 웹 앱, [중계 어댑터](../relay/contract.ts), 
 
 ## 커널과 배포판 이미지
 
-[게스트 패키지 목록](guest-packages.csv)은 두 이미지를 각각 네트워크 없이 새 디스크에서 부팅해 조사한 기록입니다. 커널에 내장된 [busybox-static 1.37.0-r32](https://raw.githubusercontent.com/pithings/unkernel/v0.3.0-261211-8c60aa6/guest/base/pins.sh)와 Alpine 이미지의 BusyBox 1.37.0-r31은 서로 다른 빌드입니다.
+[게스트 패키지 목록](guest-packages.csv)은 2026-12-24에 두 이미지를 각각 네트워크 없이 새 디스크에서 부팅해 조사한 기록입니다. 커널에 내장된 [busybox-static 1.37.0-r32](https://raw.githubusercontent.com/pithings/unkernel/v0.3.0-261211-8c60aa6/guest/base/pins.sh)와 Alpine 이미지의 BusyBox 1.37.0-r31은 서로 다른 빌드입니다.
 
 - Debian 13.7의 151개 패키지는 `dpkg-query`와 `/usr/share/doc/*/copyright`에서 조사했습니다. CSV의 `license_labels`에는 값이 있는 `License:` 행을 모았습니다. 22개 패키지는 이 형식의 표기가 없어 본문 확인이 필요합니다.
 - Alpine 3.24.4의 18개 패키지는 `/lib/apk/db/installed`에서 조사했습니다. 패키지 메타데이터만으로 모든 개별 파일의 허가 조건을 판정할 수 없습니다.
