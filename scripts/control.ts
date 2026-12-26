@@ -1,0 +1,58 @@
+import { once } from "node:events"
+import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs"
+import { connect, createServer } from "node:net"
+
+// Relative to the original install directory, even after an update. Keep the
+// socket name short enough for macOS, including installs under long paths.
+const socket = ".local/host.sock"
+type State = { pid: number; url?: string }
+
+export async function contact(stop = false): Promise<State | undefined> {
+  const client = connect(socket)
+  client.setTimeout(2000, () => client.destroy(Error("Padux 응답 시간 초과")))
+  try {
+    await once(client, "connect")
+    client.write(stop ? "X" : "?")
+    let reply = ""
+    for await (const data of client) reply += data
+    // A failed bind or a concurrent stop can close the socket mid-request.
+    if (reply) return JSON.parse(reply)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (!["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"].includes(code ?? "")) throw error
+  } finally {
+    client.destroy()
+  }
+}
+
+// Only this host accepts stop requests. Never signal a PID from a stale file.
+export async function control() {
+  mkdirSync(".local", { recursive: true, mode: 0o700 })
+  const previous = lstatSync(socket, { throwIfNoEntry: false })
+  if (previous) {
+    if (!previous.isSocket()) throw Error("제어 소켓 경로를 확인하세요 · " + socket)
+    if (await contact()) throw Error("Padux가 이미 실행 중입니다. ./status.sh로 확인하세요.")
+    // Only remove the stale socket we checked, never a new listener.
+    if (lstatSync(socket, { throwIfNoEntry: false })?.ino === previous.ino) unlinkSync(socket)
+  }
+  const state: State = { pid: process.pid }
+  const server = createServer((client) => {
+    client.setTimeout(2000, () => client.destroy())
+    client.on("error", () => client.destroy())
+    client.once("data", (command) => {
+      client.end(JSON.stringify(state), () => {
+        if (command.toString() === "X") process.exit(0)
+      })
+    })
+  })
+  server.listen(socket)
+  await once(server, "listening")
+  chmodSync(socket, 0o600)
+  server.unref()
+  process.once("exit", () => server.close())
+  process.once("SIGTERM", () => process.exit(0))
+  process.once("SIGINT", () => process.exit(0))
+  return (url: string) => {
+    state.url = url
+  }
+}

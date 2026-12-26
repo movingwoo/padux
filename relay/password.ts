@@ -1,28 +1,14 @@
-import { randomBytes, timingSafeEqual } from "node:crypto"
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import type { ServerResponse } from "node:http"
-import { join } from "node:path"
 import { contract } from "./contract.ts"
-
-const pinFormat = /^\d{8}$/
-
-export function relayPassword(directory: string) {
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const path = join(directory, "wisp.password")
-  if (!existsSync(path))
-    writeFileSync(path, randomBytes(16).toString("base64url") + "\n", { flag: "wx", mode: 0o600 })
-  const file = lstatSync(path)
-  if (!file.isFile() || (file.mode & 0o077) !== 0)
-    throw Error("중계 비밀번호 파일 권한을 확인하세요 · " + path)
-  const password = readFileSync(path, "utf8").trim()
-  if (!/^[A-Za-z0-9_-]{22}$/.test(password) && !pinFormat.test(password))
-    throw Error("중계 비밀번호 파일을 확인하세요 · " + path)
-  return password
-}
+import { maxPasswordBytes, verifyPassword, type Credential } from "./credentials.ts"
 
 function loginPage(res: ServerResponse, pin: boolean, status: 200 | 401 | 429 = 200): undefined {
   const error =
-    status === 429 ? "입력 횟수를 초과했습니다. 1분 뒤 다시 시도하세요." : "비밀번호가 일치하지 않습니다."
+    status === 429
+      ? res.getHeader("Retry-After") === 1
+        ? "다른 로그인을 확인 중입니다. 잠시 후 다시 시도하세요."
+        : "입력 횟수를 초과했습니다. 1분 뒤 다시 시도하세요."
+      : "비밀번호가 일치하지 않습니다."
   res.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy":
@@ -47,10 +33,9 @@ function loginPage(res: ServerResponse, pin: boolean, status: 200 | 401 | 429 = 
     <a href="/">Padux로 돌아가기</a></html>`)
 }
 
-export function passwordRelay(password: string) {
-  if (!password) throw Error("중계 비밀번호가 필요합니다.")
-  const expected = Buffer.from(password)
-  const pin = pinFormat.test(password)
+export function passwordRelay(credential: Credential) {
+  const { pin } = credential
+  let verifying = false
   let failures = 0
   let blockedUntil = 0
   return contract({
@@ -62,27 +47,45 @@ export function passwordRelay(password: string) {
         res.writeHead(415).end()
         return
       }
-      let body = ""
+      const chunks: Buffer[] = []
+      let size = 0
       for await (const chunk of req) {
-        if (body.length + chunk.length > 512) {
+        size += chunk.length
+        if (size > 4096) {
           res.writeHead(413).end()
           return
         }
-        body += chunk.toString("utf8")
+        chunks.push(chunk)
       }
       const now = Date.now()
       if (blockedUntil > now) {
         res.setHeader("Retry-After", Math.ceil((blockedUntil - now) / 1000))
         return loginPage(res, pin, 429)
       }
-      const supplied = Buffer.from(new URLSearchParams(body).get("password") ?? "")
-      if (supplied.length === expected.length && timingSafeEqual(supplied, expected)) {
+      const supplied = new URLSearchParams(Buffer.concat(chunks).toString("utf8")).get("password") ?? ""
+      if (Buffer.byteLength(supplied) > maxPasswordBytes) {
+        res.writeHead(413).end()
+        return
+      }
+      // Bound memory use and keep simultaneous logins from bypassing the cooldown.
+      if (verifying) {
+        res.setHeader("Retry-After", 1)
+        return loginPage(res, pin, 429)
+      }
+      verifying = true
+      let valid: boolean
+      try {
+        valid = await verifyPassword(credential, supplied)
+      } finally {
+        verifying = false
+      }
+      if (valid) {
         failures = 0
         return "padux"
       }
-      if (pin && ++failures >= 5) {
+      if (++failures >= 5) {
         failures = 0
-        blockedUntil = now + 60_000
+        blockedUntil = Date.now() + 60_000
         res.setHeader("Retry-After", 60)
         return loginPage(res, pin, 429)
       }

@@ -3,7 +3,9 @@ import { createServer } from "node:http"
 import { extname, join, relative, resolve, sep } from "node:path"
 import { pipeline } from "node:stream"
 import { pathToFileURL } from "node:url"
-import { passwordRelay, relayPassword } from "../relay/password.ts"
+import { passwordRelay } from "../relay/password.ts"
+import { relayPassword, type Credential } from "../relay/credentials.ts"
+import { serverPort } from "./config.ts"
 import { setHeaders } from "./headers.ts"
 import { releaseStatus } from "./github.ts"
 import { activeSource } from "./host.ts"
@@ -23,7 +25,7 @@ const types: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 }
 
-export function paduxServer(root: string, password: string, status = releaseStatus()) {
+export function paduxServer(root: string, password: Credential, status = releaseStatus()) {
   // Only match known files. Never turn a request path into a filesystem path.
   const files = new Map<string, { file: string; type: string; size: number }>()
   for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
@@ -69,15 +71,14 @@ export function paduxServer(root: string, password: string, status = releaseStat
   return server
 }
 
-export function serve(root: string, source: string) {
+export function serve(root: string, source: string, ready?: (url: string) => void) {
   const host = process.env.HOST || "127.0.0.1"
-  const port = Number(process.env.PORT || 8080)
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw Error("PORT는 1~65535 사이의 정수여야 합니다.")
+  const port = serverPort(root)
   paduxServer(join(source, "bundle"), relayPassword(join(root, ".local"))).listen(port, host, () => {
     const local = `http://${host.includes(":") ? "[" + host + "]" : host}:${port}`
+    ready?.(local + "/")
     console.log(`Padux · ${local}/ · Wisp /wisp/ · 종료 Ctrl+C`)
-    console.log("중계 비밀번호 확인 · cat .local/wisp.password")
+    console.log("중계 비밀번호 변경 · 서버 중지 후 ./install.sh --password")
     console.log("iPad에서는 이 서버에 연결된 HTTPS 주소를 여세요.")
   })
 }

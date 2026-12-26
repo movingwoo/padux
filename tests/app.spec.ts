@@ -1,5 +1,6 @@
 import { test, expect, webkit, type Page } from "@playwright/test"
 import { once } from "node:events"
+import { hashPassword } from "../relay/credentials.ts"
 import { paduxServer } from "../scripts/serve.ts"
 import pins from "../scripts/pins.json" with { type: "json" }
 
@@ -402,7 +403,8 @@ test("WebKit accepts the trial frame's signed update and reopens the Alpine disk
   // WebKit can bypass Playwright routes for requests made under the service worker.
   // Restart the real host on the same origin with a signed candidate instead.
   const status = async () => ({ version: "0.1.1", ready: true })
-  let host = paduxServer("dist", "12345678", status).listen(0, "127.0.0.1")
+  const password = hashPassword("12345678")
+  let host = paduxServer("dist", password, status).listen(0, "127.0.0.1")
   await once(host, "listening")
   const address = host.address()
   if (!address || typeof address === "string") throw Error("Missing HTTP address")
@@ -425,7 +427,7 @@ test("WebKit accepts the trial frame's signed update and reopens the Alpine disk
     await btn(p, "업데이트 확인").click()
     await expect(p.getByRole("dialog")).toContainText("./install.sh --update")
     await host[Symbol.asyncDispose]()
-    host = paduxServer(".cache/next", "12345678", status).listen(address.port, "127.0.0.1")
+    host = paduxServer(".cache/next", password, status).listen(address.port, "127.0.0.1")
     await once(host, "listening")
     await btn(p, "업데이트 확인").click()
     await p.getByRole("button", { name: /업데이트 준비/ }).click()

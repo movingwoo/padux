@@ -16,6 +16,7 @@ import {
   releaseVersion,
 } from "../scripts/github.ts"
 import { activeSource, updateHost } from "../scripts/host.ts"
+import { hashPassword } from "../relay/credentials.ts"
 import { paduxServer } from "../scripts/serve.ts"
 import { newer, productName } from "../src/core/version.ts"
 
@@ -123,7 +124,7 @@ test("host exposes cached version information only, with no update command or up
       if (!ok) throw Error("sensitive details")
       return published(release())
     })
-    const server = paduxServer(root, "12345678", status).listen(0, "127.0.0.1")
+    const server = paduxServer(root, hashPassword("12345678"), status).listen(0, "127.0.0.1")
     await once(server, "listening")
     try {
       const addr = server.address()

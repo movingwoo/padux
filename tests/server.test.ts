@@ -1,12 +1,12 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { once } from "node:events"
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { WebSocket } from "ws"
 import { paduxServer } from "../scripts/serve.ts"
-import { relayPassword } from "../relay/password.ts"
+import { relayPassword, savePassword, verifyPassword } from "../relay/credentials.ts"
 
 test("HTTP server keeps Safari bootstrap separate from isolated assets and serves only the bundle", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "padux-http-"))
@@ -17,7 +17,7 @@ test("HTTP server keeps Safari bootstrap separate from isolated assets and serve
     await mkdir(join(root, dirname(path)), { recursive: true })
     await writeFile(join(root, path), path)
   }
-  const server = paduxServer(root, relayPassword(join(root, ".local"))).listen(0, "127.0.0.1")
+  const server = paduxServer(root, savePassword(join(root, ".local"), "fixture")).listen(0, "127.0.0.1")
   t.after(() => server.close())
   await once(server, "listening")
   const addr = server.address()
@@ -50,16 +50,58 @@ test("HTTP server keeps Safari bootstrap separate from isolated assets and serve
   assert.equal((await fetch(base, { method: "POST" })).status, 405)
 })
 
-test("Wisp password stays private, survives a restart and fails closed on damage", async (t) => {
+test("Wisp stores only a salted verifier, handles Unicode literally and fails closed on damage", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "padux-secret-"))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const password = relayPassword(root)
   const path = join(root, "wisp.password")
-  assert.equal((await stat(path)).mode & 0o777, 0o600)
-  assert.match(password, /^[A-Za-z0-9_-]{22}$/)
-  assert.equal(relayPassword(root), password)
-  await writeFile(path, "")
+  const password = "  한글 🔑 !@#$% &+=? ' test  "
   assert.throws(() => relayPassword(root))
+  for (const invalid of ["", "a\nb", "a\0b", "a".repeat(1025)])
+    assert.throws(() => savePassword(root, invalid))
+  const first = savePassword(root, password)
+  assert.equal((await stat(path)).mode & 0o777, 0o600)
+  const data = await readFile(path, "utf8")
+  assert.ok(!data.includes(password))
+  assert.equal(first.algorithm, "argon2id")
+  assert.deepEqual(relayPassword(root), first)
+  assert.ok(await verifyPassword(first, password))
+  assert.ok(!(await verifyPassword(first, password.trim())))
+  assert.ok(!(await verifyPassword(first, first.hash)))
+  const next = savePassword(root, password, true)
+  assert.notEqual(next.salt, first.salt)
+  assert.notEqual(next.hash, first.hash)
+  await chmod(path, 0o644)
+  assert.throws(() => relayPassword(root), /0600/)
+  await chmod(path, 0o600)
+  for (const damaged of [
+    "",
+    "not a credential",
+    "{",
+    "null",
+    JSON.stringify({ ...next, hash: "invalid" }),
+    JSON.stringify({ ...next, version: 2 }),
+  ]) {
+    await writeFile(path, damaged)
+    assert.throws(() => relayPassword(root))
+    assert.equal(await readFile(path, "utf8"), damaged)
+  }
+  await rm(path)
+  await symlink("other", path)
+  assert.throws(() => relayPassword(root))
+  assert.throws(() => savePassword(root, password, true))
+})
+
+test("legacy generated passwords migrate once without losing the login", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "padux-legacy-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, "wisp.password")
+  const password = "abcdefghijklmnopqr12_-"
+  await writeFile(path, password + "\n", { mode: 0o600 })
+  const migrated = relayPassword(root)
+  assert.equal(migrated.pin, false)
+  assert.ok(await verifyPassword(migrated, password))
+  assert.ok(!(await readFile(path, "utf8")).includes(password))
+  assert.deepEqual(relayPassword(root), migrated)
 })
 
 test("a private relay can use an eight-digit PIN with a numeric keyboard and a cooldown", async (t) => {
@@ -67,9 +109,9 @@ test("a private relay can use an eight-digit PIN with a numeric keyboard and a c
   t.after(() => rm(root, { recursive: true, force: true }))
   const directory = join(root, ".local")
   const path = join(directory, "wisp.password")
-  const old = relayPassword(directory)
+  await mkdir(directory, { mode: 0o700 })
   for (const invalid of ["0123456", "012345678", "0123456a"]) {
-    await writeFile(path, invalid)
+    await writeFile(path, invalid, { mode: 0o600 })
     assert.throws(() => relayPassword(directory))
   }
   const pin = "01234567"
@@ -81,6 +123,8 @@ test("a private relay can use an eight-digit PIN with a numeric keyboard and a c
   assert.ok(addr && typeof addr !== "string")
   const host = "127.0.0.1:" + addr.port
   const url = "http://" + host + "/auth/login"
+  assert.equal(relayPassword(directory).pin, true)
+  assert.ok(!(await readFile(path, "utf8")).includes(pin))
   const html = await (await fetch(url)).text()
   assert.ok(html.includes('inputmode="numeric"') && !html.includes(pin))
   const login = (password: string) =>
@@ -92,7 +136,7 @@ test("a private relay can use an eight-digit PIN with a numeric keyboard and a c
     })
   let now = Date.now()
   t.mock.method(Date, "now", () => now)
-  assert.equal((await login(old)).status, 401)
+  assert.equal((await login("different")).status, 401)
   assert.equal((await login(pin)).status, 303)
   for (let i = 0; i < 4; ++i) assert.equal((await login("11111111")).status, 401)
   const limited = await login("11111111")
@@ -107,8 +151,8 @@ test("a private relay can use an eight-digit PIN with a numeric keyboard and a c
 test("one server handles password login, origin-bound Wisp, and logout without external identity headers", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "padux-wisp-"))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const password = relayPassword(join(root, ".local"))
-  const server = paduxServer(root, password).listen(0, "127.0.0.1")
+  const password = "  한글&+= 💡 " + "긴".repeat(90) + "  "
+  const server = paduxServer(root, savePassword(join(root, ".local"), password)).listen(0, "127.0.0.1")
   t.after(() => server.close())
   await once(server, "listening")
   const addr = server.address()
@@ -132,7 +176,9 @@ test("one server handles password login, origin-bound Wisp, and logout without e
   assert.equal((await login(password, base)).status, 403)
   assert.equal((await login(password, "https://other.test")).status, 403)
   assert.equal((await login("bad")).status, 401)
-  assert.equal((await login("a".repeat(550))).status, 413)
+  assert.equal((await login("a".repeat(1025))).status, 413)
+  assert.equal((await login("a".repeat(5000))).status, 413)
+  assert.equal((await login(password.trim())).status, 401)
   const response = await login(password)
   assert.equal(response.status, 303)
   const cookie = response.headers.get("set-cookie")!.split(";")[0]
@@ -161,5 +207,8 @@ test("one server handles password login, origin-bound Wisp, and logout without e
   })
   assert.equal(logout.status, 204)
   await closed
+  for (let i = 0; i < 4; i++) assert.equal((await login("wrong")).status, 401)
+  assert.equal((await login("wrong")).status, 429)
+  assert.equal((await login(password)).status, 429)
   assert.equal((await fetch(base + "/auth/session", { headers: { cookie } })).status, 401)
 })

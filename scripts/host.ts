@@ -1,12 +1,17 @@
 import { createPublicKey, createHash } from "node:crypto"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
+import { once } from "node:events"
 import { constants, existsSync, readFileSync } from "node:fs"
-import { access, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { access, copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { allFiles, verify, type Release } from "../src/core/release.ts"
 import { newer, productName } from "../src/core/version.ts"
 import { downloadArchive, installer, latest, type Published } from "./github.ts"
+import { control } from "./control.ts"
+import { serverPort } from "./config.ts"
+import { configurePassword } from "./password.ts"
+import { manage } from "./service.ts"
 
 const pointer = ".local/active"
 export function activeSource(root: string) {
@@ -29,11 +34,17 @@ async function manifest(source: string, key: string, minimum: number, now: numbe
   return verify(envelope, pub, minimum, now)
 }
 
-function build(source: string, env: NodeJS.ProcessEnv) {
-  const options = { cwd: source, env, stdio: "inherit" as const }
-  execFileSync("npm", ["ci", "--include=dev"], options)
-  execFileSync("npm", ["run", "build"], options)
-  execFileSync("npm", ["run", "stage"], options)
+async function build(source: string, env: NodeJS.ProcessEnv) {
+  // Keep the local control socket responsive during an automatic update.
+  for (const args of [
+    ["ci", "--include=dev"],
+    ["run", "build"],
+    ["run", "stage"],
+  ]) {
+    const child = spawn("npm", args, { cwd: source, env, stdio: "inherit" })
+    const [code, signal] = await once(child, "exit")
+    if (code !== 0) throw Error("npm " + args.join(" ") + " 실패 · " + (signal || code))
+  }
 }
 
 export function unpack(archive: string, directory: string) {
@@ -148,9 +159,23 @@ function buildEnvironment() {
 }
 
 export async function runHost(root: string, args: string[]) {
+  process.chdir(root)
   const command = args[0]
-  if (args.length > 1 || (command && !["--check", "--update"].includes(command)))
-    throw Error("사용법 · ./install.sh [--check | --update]")
+  const commands = [
+    "--password",
+    "--check",
+    "--update",
+    "--start",
+    "--stop",
+    "--status",
+    "--foreground",
+    "--service",
+    "--unregister",
+  ]
+  if (args.length > 1 || (args.length && !commands.includes(command)))
+    throw Error("사용법 · ./install.sh [" + commands.join(" | ") + "]")
+  if (command === "--password") return configurePassword(true)
+  if (["--stop", "--status", "--unregister"].includes(command)) return manage(root, command)
   const before = activeSource(root)
   const installed = existsSync(join(before, "bundle/updates/stable.json"))
   if (command === "--check") {
@@ -163,27 +188,49 @@ export async function runHost(root: string, args: string[]) {
     )
     return
   }
+  if (!installed && (before !== root || command === "--start" || command === "--update"))
+    throw Error("먼저 ./install.sh로 설치하세요.")
+  if (command !== "--update") {
+    serverPort(root)
+    if (!command || command === "--service" || !installed) await configurePassword()
+    else if (!existsSync(".local/wisp.password"))
+      throw Error("중계 비밀번호가 없습니다. ./install.sh로 설정하세요.")
+  }
+  if (!installed) await build(root, buildEnvironment())
+  // Older installers delegate to the active host, but lack the shortcut scripts.
+  if ((!command || command === "--service") && before !== root) {
+    for (const script of ["start.sh", "stop.sh", "status.sh"]) {
+      const dest = join(root, script)
+      if (!existsSync(dest)) await copyFile(join(before, script), dest, constants.COPYFILE_EXCL)
+    }
+  }
+  if (!command) {
+    console.log(
+      "Padux 설치 완료 · 포트 설정은 padux.config.json · 시작은 ./start.sh · 자동 실행 등록은 ./install.sh --service",
+    )
+    return
+  }
+  if (command === "--start" || command === "--service") return manage(root, command)
+  const ready = command === "--foreground" ? await control() : undefined
   if (command === "--update" || (installed && process.env.PADUX_AUTO_UPDATE === "1")) {
-    if (!installed) throw Error("먼저 ./install.sh로 설치하세요.")
     try {
       const release = await latest()
       const changed = await updateHost(root, release)
       console.log(
         changed
-          ? productName(release.version) + (command ? " 준비 완료 · 호스트를 다시 시작하세요." : " 적용 완료")
+          ? productName(release.version) +
+              (command === "--update" ? " 준비 완료 · 호스트를 다시 시작하세요." : " 적용 완료")
           : "설치된 버전이 최신입니다.",
       )
     } catch (error) {
-      if (command) throw error
+      if (command === "--update") throw error
       console.warn("호스트 업데이트 실패 · 기존 설치본으로 시작합니다.", (error as Error).message)
     }
-    if (command) return
-  } else if (!installed && before === root) {
-    build(root, buildEnvironment())
+    if (command === "--update") return
   }
   const source = activeSource(root)
   const { serve } = await import(pathToFileURL(join(source, "scripts/serve.ts")).href)
-  serve(root, source)
+  serve(root, source, ready)
 }
 
 if (import.meta.main) {
