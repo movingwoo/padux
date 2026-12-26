@@ -41,6 +41,7 @@ import {
   type Progress,
 } from "./core/install.ts"
 import { compatible, needsCopy, type Release } from "./core/release.ts"
+import { newer, productName } from "./core/version.ts"
 import { diskInfo } from "./core/disk.ts"
 import { prepareSwitch, rollback } from "./core/upgrade.ts"
 import { session, SessionError, logout, type Session } from "./core/auth.ts"
@@ -152,9 +153,17 @@ export function App() {
     if (checking.current) return
     checking.current = true
     try {
-      const state = await checkRelease()
+      const state = await checkRelease(true)
       setState(state)
-      if (!state.pending) notify("최신 버전입니다.")
+      if (!state.pending) {
+        if (!state.github) notify("호스트에 새 빌드가 없습니다. GitHub 릴리스 확인 불가")
+        else if (newer(state.github.version, state.active?.release.version))
+          notify(
+            productName(state.github.version) +
+              (state.github.ready ? " · 호스트 업데이트 필요" : " · 설치 파일 준비 중"),
+          )
+        else notify("최신 버전입니다.")
+      }
     } catch (e) {
       await update((s) => {
         s.checked = Date.now()
@@ -572,6 +581,7 @@ export function App() {
   }
   const current = s.active?.release
   const showPending = proposed && proposed.number !== current?.number
+  const hostUpdate = s.github && newer(s.github.version, (proposed ?? current)?.version)
   const link = (target: Panel, icon: React.ReactNode, extra?: string) => (
     <button className="item" onClick={() => setPanel(target)}>
       <span>
@@ -649,7 +659,7 @@ export function App() {
           </button>
           <button className="icon" aria-label="설정" onClick={() => setPanel("settings")}>
             <Settings />
-            {showPending && <i className="badge" />}
+            {(showPending || hostUpdate) && <i className="badge" />}
           </button>
           {guest && (
             <button className="icon" aria-label="저장 및 종료" onClick={() => setPanel("power")}>
@@ -858,7 +868,11 @@ export function App() {
           )}
           {panel === "settings" && (
             <>
-              {link("updates", <RefreshCw />, showPending ? "새 버전" : "#" + __RELEASE__)}
+              {link(
+                "updates",
+                <RefreshCw />,
+                showPending ? "새 버전" : hostUpdate ? "호스트 업데이트" : "#" + __RELEASE__,
+              )}
               {link("network", <Globe2 />)}
               {guest && !guest.recovery && <UsagePanel {...live} />}
               <h3>{names[distro]} 실행 환경</h3>
@@ -958,8 +972,18 @@ export function App() {
           {panel === "updates" && (
             <>
               <Row name="현재 버전">
-                Padux #{__RELEASE__} {current?.version}
+                {productName(current?.version)} #{__RELEASE__}
               </Row>
+              {s.github !== undefined && (
+                <Row name="GitHub 릴리스">{s.github ? productName(s.github.version) : "확인 불가"}</Row>
+              )}
+              {hostUpdate && (
+                <Note>
+                  {s.github?.ready
+                    ? "호스트에서 ./install.sh --update 실행 후 서버를 다시 시작하고 업데이트를 확인하세요."
+                    : "GitHub에서 설치 파일을 준비 중입니다. 잠시 후 다시 확인하세요."}
+                </Note>
+              )}
               <Row name="마지막 확인">{date(s.checked)}</Row>
               {s.last && (
                 <Row name="마지막 작업">
@@ -980,9 +1004,9 @@ export function App() {
               {current && proposed && showPending && (
                 <>
                   <h3>
-                    Padux #{proposed.number} · {proposed.version}
+                    {productName(proposed.version)} #{proposed.number}
                   </h3>
-                  <Note>{proposed.summary}</Note>
+                  {proposed.summary !== productName(proposed.version) && <Note>{proposed.summary}</Note>}
                   <Row name="다운로드">{sizes ? bytes(sizes.download) : "계산 중"}</Row>
                   <Row name="필요 공간 · 디스크 사본 포함">
                     {sizes ? bytes(sizes.download + sizes.copy + 8 * 1024 * 1024) : "계산 중"}

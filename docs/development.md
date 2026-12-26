@@ -27,6 +27,26 @@ macOS나 Linux에서 Node.js 26과 npm을 준비한 뒤 실행합니다.
 
 압축 파일에는 실행 권한이 있는 `install.sh`, 소스, npm 잠금 파일과 문서가 들어 있습니다. 빌드 결과, Linux 이미지, 의존성, 서명키와 중계 비밀번호는 포함하지 않습니다. 기존 서버를 업데이트할 때는 같은 서명키와 기존 배포 파일을 보존하세요. [빌드와 배포](#빌드와-배포)에서 키 설정과 빌드 번호를 확인할 수 있습니다.
 
+정식 릴리스 제목은 `Padux v0.1.0`, 태그는 `v0.1.0` 형식으로 작성합니다. 두 버전이 일치할 때만 패키징합니다. 설치 파일에 `scripts/release-version.txt`를 추가하고 빌드할 때 이 버전을 업데이트 목록에 서명합니다. 예시 버전은 소스에 지정하지 않습니다. 사전 릴리스는 정식 업데이트 대상에서 제외합니다.
+
+### 호스트 업데이트
+
+처음 설치한 `padux` 폴더에서 실행하세요. 비공개 저장소에는 해당 저장소의 콘텐츠 읽기 권한이 있는 토큰을 호스트의 `PADUX_GITHUB_TOKEN` 환경 변수로 전달합니다. 토큰을 소스, 브라우저 또는 명령행 인자에 넣지 마세요. 별도로 지정한 `PADUX_KEY`도 계속 사용하세요.
+
+```sh
+./install.sh --check
+./install.sh --update
+```
+
+1. `--check`는 [GitHub 최신 정식 릴리스](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)와 현재 호스트의 서명된 버전을 비교합니다. 두 운영체제용 설치 파일이 모두 올라와야 설치할 수 있습니다.
+2. `--update`는 더 높은 버전의 [호스트용 설치 파일](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)을 받아 길이와 SHA-256을 검증합니다. GitHub 저장소의 게시자를 신뢰하는 환경에서만 실행하세요. 설치 과정에서 새 소스와 npm 패키지의 코드가 실행됩니다.
+3. 기존 배포 파일을 `.local/releases/` 아래 별도 폴더에 복사하고 기존 키로 새 빌드를 서명합니다. 내부 빌드 번호는 이전 번호보다 1 큰 값과 새 소스의 기본 번호 중 큰 값을 사용합니다. 버전, 서명, 자산 해시와 서버 모듈을 확인한 뒤 `.local/active`를 교체합니다. 실패하면 기존 설치를 유지합니다. 기존 버전도 보관하므로 디스크 여유 공간을 확인하세요.
+4. 실행 중인 서버를 종료하고 처음 설치한 폴더에서 `./install.sh` 또는 `node scripts/serve.ts`로 다시 시작합니다. 원래의 `.local/wisp.password`를 계속 사용합니다. iPad에서는 같은 HTTPS 주소로 접속해 [업데이트를 적용](guide.md#업데이트)합니다.
+
+기본적으로 호스트는 재시작할 때 기존 빌드를 사용합니다. `PADUX_AUTO_UPDATE=1 ./install.sh`로 시작하면 설치된 호스트가 시작할 때마다 한 번 갱신을 시도하고 실패 시 기존 설치로 시작합니다. 실행 중에는 서버를 자동으로 중단하지 않습니다.
+
+iPad의 온라인 업데이트 확인은 호스트의 `/updates/github.json`에서 버전과 설치 파일 준비 상태만 받습니다. 호스트는 성공한 조회를 5분, 실패를 30초 보관합니다. 정적 호스팅이나 GitHub 장애 시에도 서명된 `/updates/stable.json`이 유효하면 기기를 업데이트할 수 있습니다.
+
 ### GitHub Actions 실행 조건
 
 | 이벤트 | 실행 내용 |
@@ -42,7 +62,7 @@ macOS나 Linux에서 Node.js 26과 npm을 준비한 뒤 실행합니다.
 
 ## 로컬 실행
 
-Node.js 26과 npm을 사용했습니다. 첫 빌드에서 [고정 릴리스](https://github.com/pithings/unkernel/releases/tag/v0.3.0-261211-8c60aa6)의 Debian과 Alpine 이미지를 다운로드하고 커널과 두 이미지의 SHA-256을 검사합니다. 기기에서는 선택한 배포판의 이미지만 받습니다.
+Node.js 26과 npm을 사용했습니다. 첫 빌드에서 [고정한 unkernel 버전](../scripts/pins.json)의 Debian과 Alpine 이미지를 다운로드하고 커널과 두 이미지의 SHA-256을 검사합니다. 기기에서는 선택한 배포판의 이미지만 받습니다.
 
 ```sh
 npm ci
@@ -51,11 +71,25 @@ npm run dev
 
 터미널에 출력된 localhost 주소를 엽니다. `npm run dev`는 전체 PWA를 빌드한 뒤 Vite 미리보기를 실행합니다. 이미 빌드했다면 `npm run preview`로 같은 주소에서 다시 실행하세요. 개발 중 서버가 바뀌어도 설치한 앱은 기존 버전을 계속 사용합니다. 업데이트를 시험하려면 내부 빌드 번호를 높여 빌드하고 설정에서 적용하세요. 포트를 바꾸면 다른 사이트 저장소가 열립니다.
 
+## 의존성 자동 갱신
+
+일반 npm 패키지는 [Renovate 설정](../renovate.json)에 따라 변경을 제안합니다. unkernel과 wland는 커널과 배포판 해시도 맞춰야 하므로 별도로 관리합니다.
+
+- [주간 검사](../.github/workflows/runtime.yml)는 매주 월요일 한국 시각 06:23에 실행되며 수동 실행도 가능합니다. npm의 최신 unkernel과 wland, 해당 unkernel GitHub 릴리스의 커널과 `distros.json`, Debian·Alpine의 파일 크기와 SHA-256을 대조합니다. 변경이 있으면 `npm run check`를 통과한 패치를 `runtime-update` 아티팩트로 남깁니다. 이 작업은 저장소 읽기 권한만 사용합니다.
+- 직접 갱신하려면 깨끗한 작업 폴더에서 `npm run deps:update`를 실행하세요. `package.json`, `package-lock.json`, `scripts/pins.json`을 함께 검토하고 `npm ci`와 `npm run check`로 검증합니다. `npm run deps:update -- --check`는 파일을 바꾸지 않고 변경이 필요하면 실패합니다.
+- 자동 PR을 사용하려면 관리자의 별도 환경에 Git, Node.js, npm, GitHub CLI를 준비하고 브랜치 푸시와 PR 생성 권한을 설정하세요. 아래 예시처럼 cron에서 `npm run deps:pr`을 실행합니다. 도구 경로가 cron의 `PATH`에 있어야 합니다. 프로그램은 임시 폴더에 `main`을 복제하고 같은 변경을 이미 제안했다면 건너뜁니다. 병합과 릴리스 게시는 관리자가 결정합니다.
+
+```cron
+23 7 * * 1 cd /path/to/padux && npm run deps:pr
+```
+
+확정된 조합은 다음 Padux 정식 릴리스에 포함됩니다. 이 작업은 사용자의 Linux 디스크에 설치한 패키지를 변경하지 않습니다.
+
 ## 빌드와 배포
 
 Padux를 iPad에서 설치하려면 정적 파일을 HTTPS 사이트의 루트 경로(`/`)에 배포하세요. 오프라인 부팅에는 정적 호스팅만으로 충분합니다. Linux에서 인터넷에 연결하려면 [개인 중계](relay.md)도 구성하세요.
 
-- SDK·이미지 조합과 해시는 [scripts/pins.json](../scripts/pins.json), npm 패키지는 [package-lock.json](../package-lock.json)에 고정합니다. Renovate가 변경을 제안해도 새 조합의 호환성을 확인하고 핀을 갱신해야 합니다.
+- SDK·이미지 조합과 해시는 [scripts/pins.json](../scripts/pins.json), npm 패키지는 [package-lock.json](../package-lock.json)에 고정합니다.
 - 기본 개발 키는 첫 빌드 시 `.local/dev.pem`에 생성합니다. 실제 배포에서는 저장소 바깥의 별도 ECDSA P-256 PEM 개인키를 `PADUX_KEY`로 지정합니다. 설치본은 빌드 당시의 공개키를 신뢰합니다. 같은 채널의 후속 빌드에는 같은 서명키를 사용하세요. 개인키와 작업 디렉터리 전체를 웹에 공개하지 마세요.
 - Padux 제품 버전은 미정입니다. `PADUX_RELEASE`는 업데이트 순서를 구분하는 내부 빌드 번호입니다. 새 빌드에는 이전보다 큰 양의 정수를 사용하세요. `PADUX_EXPIRES`는 ISO 8601 시각이며 기본값은 빌드 후 90일입니다. 변경 내용은 `PADUX_SUMMARY`로 지정합니다.
 

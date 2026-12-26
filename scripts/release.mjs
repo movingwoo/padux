@@ -4,6 +4,13 @@ import { createHash, sign } from "node:crypto"
 import pkg from "../package.json" with { type: "json" }
 import { licenses } from "./licenses.mjs"
 import pins from "./pins.json" with { type: "json" }
+import { productName, versionParts } from "../src/core/version.ts"
+
+const version = await readFile(new URL("./release-version.txt", import.meta.url), "utf8").catch((error) => {
+  if (error.code !== "ENOENT") throw error
+  return pkg.version
+})
+if (version !== undefined && !versionParts(version)) throw Error("설치 파일 릴리스 버전 오류")
 
 const output = process.env.PADUX_NEXT ? ".cache/next" : "dist"
 const number = Number(process.env.PADUX_RELEASE || pins.release)
@@ -60,10 +67,9 @@ const d = pkg.dependencies
 const release = {
   number,
   // Existing clients require a nonempty display label even before a product version is chosen.
-  version: pkg.version ?? "버전 미정",
+  version: version ?? "버전 미정",
   expiresAt: process.env.PADUX_EXPIRES || new Date(Date.now() + 90 * 86400000).toISOString(),
-  summary:
-    process.env.PADUX_SUMMARY || "다크 테마에 붉은 강조색을 적용하고 배포판 선택 화면을 간소화했습니다.",
+  summary: process.env.PADUX_SUMMARY || (version ? productName(version) : "개발용 빌드"),
   components: {
     sdk: pins.sdk,
     wland: pins.wland,

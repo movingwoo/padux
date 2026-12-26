@@ -12,6 +12,7 @@ import {
   type Slot,
 } from "./state.ts"
 import { names, type Distro } from "./resources.ts"
+import { versionParts, type GitHubInfo } from "./version.ts"
 
 export type Progress = (label: string, percent?: number) => void
 export function bytes(size: number) {
@@ -52,9 +53,22 @@ async function fetchLocal(url: string, timeout = 30000) {
   if (res.status !== 200) throw Error("다운로드 실패 · HTTP " + res.status)
   return res
 }
-export async function checkRelease() {
+// GitHub is advisory. Only a locally signed manifest can stage or boot a build.
+async function githubRelease(): Promise<GitHubInfo | null> {
+  try {
+    const { version, ready } = await (await fetchLocal("/updates/github.json", 10000)).json()
+    if (versionParts(version) && typeof ready === "boolean") return { version, ready }
+  } catch {
+    // Static hosting, a private repository or an unavailable GitHub API.
+  }
+  return null
+}
+export async function checkRelease(checkGitHub = false) {
   const state = await readState()
-  const response = await fetchLocal("/updates/stable.json", 12000)
+  const [response, github] = await Promise.all([
+    fetchLocal("/updates/stable.json", 12000),
+    checkGitHub ? githubRelease() : undefined,
+  ])
   const r = await verify(await response.json(), __PUBLIC_KEY__, Math.max(state.highest, __RELEASE__))
   return change((s) => {
     validate(r, s.highest)
@@ -66,6 +80,7 @@ export async function checkRelease() {
       }
     }
     s.checked = Date.now()
+    if (github !== undefined) s.github = github
     s.highest = r.number
     s.pending = r.number === (s.active?.release.number ?? 0) ? undefined : r
   })

@@ -8,13 +8,26 @@ esac
 
 # Only ship tracked sources from this commit. Each host builds and signs its own bundle.
 archive="${RUNNER_TEMP:?}/$1"
-git archive --prefix=padux/ --output="$archive" HEAD -- \
+version=""
+if [[ "${GITHUB_EVENT_NAME:-}" == release ]]; then
+  version=$(node --input-type=module -e '
+    import {readFileSync} from "node:fs"
+    import {releaseVersion} from "./scripts/github.ts"
+    const {release} = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"))
+    if (!release.prerelease) console.log(releaseVersion(release.name, release.tag_name))
+  ')
+fi
+set --
+if [[ -n "$version" ]]; then
+  set -- "--add-virtual-file=padux/scripts/release-version.txt:$version"
+fi
+git archive --prefix=padux/ --output="$archive" "$@" HEAD -- \
   .gitignore CHANGELOG.md LICENSE README.md docs index.html install.sh \
   package.json package-lock.json playwright.config.ts public relay scripts src tests \
   tsconfig.json vite.config.ts
 
 cd "$(mktemp -d "$RUNNER_TEMP/install.XXXXXXXX")"
-case "$1" in
+case "$archive" in
   *.zip) ditto -x -k "$archive" . ;;
   *.tar.gz) tar -xzf "$archive" ;;
 esac
@@ -34,6 +47,11 @@ for _ in {1..300}; do
     curl -fsS "http://$HOST:$PORT/auth/login" | grep -q 'type="password"'
     test -s .local/dev.pem
     test -s bundle/updates/stable.json
+    if [[ -n "$version" ]]; then
+      node -e 'const r = require("./bundle/updates/stable.json"); if(JSON.parse(r.payload).version !== process.argv[1]) process.exit(1)' "$version"
+    fi
+    # Exercise the host updater with this platform's tar implementation.
+    node --test tests/updates.test.ts
     exit 0
   fi
   sleep 1

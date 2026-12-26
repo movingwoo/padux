@@ -1,9 +1,12 @@
 import { createReadStream, readdirSync, statSync } from "node:fs"
 import { createServer } from "node:http"
-import { extname, join, relative, sep } from "node:path"
+import { extname, join, relative, resolve, sep } from "node:path"
 import { pipeline } from "node:stream"
+import { pathToFileURL } from "node:url"
 import { passwordRelay, relayPassword } from "../relay/password.ts"
 import { setHeaders } from "./headers.ts"
+import { releaseStatus } from "./github.ts"
+import { activeSource } from "./host.ts"
 
 const types: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -20,7 +23,7 @@ const types: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 }
 
-export function paduxServer(root: string, password: string) {
+export function paduxServer(root: string, password: string, status = releaseStatus()) {
   // Only match known files. Never turn a request path into a filesystem path.
   const files = new Map<string, { file: string; type: string; size: number }>()
   for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
@@ -42,6 +45,15 @@ export function paduxServer(root: string, password: string) {
       return
     }
     if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, { Allow: "GET, HEAD" }).end()
+    if (path === "/updates/github.json") {
+      setHeaders(res, path)
+      res.setHeader("Content-Type", "application/json")
+      void status().then(
+        ({ version, ready }) => res.end(JSON.stringify({ version, ready })),
+        () => res.writeHead(503).end(),
+      )
+      return
+    }
     const item = files.get(path === "/" ? "/index.html" : path)
     if (!item) return res.writeHead(404).end()
     setHeaders(res, path)
@@ -57,16 +69,23 @@ export function paduxServer(root: string, password: string) {
   return server
 }
 
-if (import.meta.main) {
-  if (process.argv.length !== 2) throw Error("사용법 · node scripts/serve.ts")
+export function serve(root: string, source: string) {
   const host = process.env.HOST || "127.0.0.1"
   const port = Number(process.env.PORT || 8080)
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw Error("PORT는 1~65535 사이의 정수여야 합니다.")
-  paduxServer("bundle", relayPassword(".local")).listen(port, host, () => {
+  paduxServer(join(source, "bundle"), relayPassword(join(root, ".local"))).listen(port, host, () => {
     const local = `http://${host.includes(":") ? "[" + host + "]" : host}:${port}`
     console.log(`Padux · ${local}/ · Wisp /wisp/ · 종료 Ctrl+C`)
     console.log("중계 비밀번호 확인 · cat .local/wisp.password")
     console.log("iPad에서는 이 서버에 연결된 HTTPS 주소를 여세요.")
   })
+}
+
+if (import.meta.main) {
+  if (process.argv.length !== 2) throw Error("사용법 · node scripts/serve.ts")
+  const root = resolve(import.meta.dirname, "..")
+  const source = activeSource(root)
+  if (source === root) serve(root, source)
+  else (await import(pathToFileURL(join(source, "scripts/serve.ts")).href)).serve(root, source)
 }

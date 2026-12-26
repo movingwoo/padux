@@ -6,8 +6,8 @@
   "packageRules": [
     {
       "matchPackageNames": ["unkernel", "wland"],
-      "groupName": "Linux and Wayland runtime",
-      "ignoreUnstable": false
+      "description": "The runtime updater also pins kernel and distro hashes.",
+      "enabled": false
     },
     { "matchPackageNames": ["@wterm/dom", "@wterm/core"], "groupName": "Terminal" },
     {
