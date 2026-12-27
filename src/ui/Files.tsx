@@ -49,6 +49,7 @@ export function Files({ guest, active, run, error, blocked, project, choose }: P
   const [name, setName] = useState("")
   const [path, setPath] = useState("")
   const [copied, setCopied] = useState("")
+  const [copyRevision, setCopyRevision] = useState(0)
   useEffect(() => {
     setPath(project.slice(projectRoot.length + 1))
   }, [project])
@@ -159,6 +160,9 @@ export function Files({ guest, active, run, error, blocked, project, choose }: P
                     const dest = await copyProject(vm, fs, name, guest.writeSignal)
                     await sync(vm)
                     choose(dest)
+                    // A terminal may have moved the old project, freeing the same name.
+                    setPath(name)
+                    setCopyRevision((n) => n + 1)
                     setCopied(name)
                     setName(await nextName(vm, name))
                   })
@@ -186,7 +190,9 @@ export function Files({ guest, active, run, error, blocked, project, choose }: P
           onChange={(e) => setPath(e.target.value)}
         />
       </label>
-      {active && <ExportActions key={path} path={path} guest={guest} run={run} error={error} />}
+      {active && (
+        <ExportActions key={copyRevision + ":" + path} path={path} guest={guest} run={run} error={error} />
+      )}
     </>
   )
 }

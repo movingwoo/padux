@@ -159,7 +159,7 @@ test("fresh install, range, PTY, Korean files, split, lock, offline cold boot", 
   expect(sent).toEqual([])
 })
 
-test("project exports expire on close and follow the selected working directory", async ({ page: p }) => {
+test("project exports expire on close, directory change and same-name reimport", async ({ page: p }) => {
   await install(p)
   await shell(p, "mkdir A B; echo first-$(uname -m) > A/note.txt; cat A/note.txt")
   await expect(p.locator(".terminal")).toContainText("first-aarch64")
@@ -168,6 +168,7 @@ test("project exports expire on close and follow the selected working directory"
   const prepare = async () => {
     await btn(p, "내보내기 준비").click()
     await expect(download).toHaveAttribute("download", "note.txt")
+    await expect(download).toHaveAttribute("href", /^blob:/)
     return download.evaluate(async (link) => (await fetch(link.getAttribute("href")!)).text())
   }
   await btn(p, "파일").click()
@@ -195,6 +196,29 @@ test("project exports expire on close and follow the selected working directory"
   await btn(p, "파일").click()
   await expect(path).toHaveValue("B")
   await expect(download).toHaveCount(0)
+  await btn(p, "닫기").click()
+  // The terminal can move the directory without changing the selected project.
+  await shell(p, "mv B previous; echo old-$(uname -m) > previous/note.txt; cat previous/note.txt")
+  await expect(p.locator(".terminal")).toContainText("old-aarch64")
+  await btn(p, "파일").click()
+  await path.fill("previous/note.txt")
+  expect(await prepare()).toBe("old-aarch64\n")
+  await p
+    .locator('input[type="file"]:not([webkitdirectory])')
+    .first()
+    .setInputFiles({
+      name: "note.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("replacement"),
+    })
+  await btn(p, "연결").click()
+  await p.getByLabel("새 프로젝트 이름").fill("B")
+  await btn(p, "작업 사본 만들기").click()
+  await expect(p.getByText(/복사 완료/)).toBeVisible()
+  await expect(download).toHaveCount(0)
+  await expect(path).toHaveValue("B")
+  await path.fill("B/note.txt")
+  expect(await prepare()).toBe("replacement")
   await btn(p, "닫기").click()
   await stop(p)
 })
