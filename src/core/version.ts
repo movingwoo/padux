@@ -16,8 +16,12 @@ export function newer(version: string, current?: string) {
   return false
 }
 
+export function versionLabel(version?: string) {
+  return versionParts(version) ? "v" + version : "개발용 빌드"
+}
+
 export function productName(version?: string) {
-  return versionParts(version) ? "Padux v" + version : "Padux"
+  return "Padux " + versionLabel(version)
 }
 
 export type GitHubInfo = { version: string; ready: boolean }

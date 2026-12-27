@@ -26,7 +26,7 @@ Padux에서 직접 작성한 웹 앱, [중계 어댑터](../relay/contract.ts), 
 `npm run build`가 `dist/licenses.txt`를 만듭니다. [고지 생성 코드](../scripts/licenses.mjs)는 Padux의 MIT 전문, Vite가 확인한 JavaScript 패키지의 라이선스, 스타일·글꼴과 일부 내장 코드의 별도 고지를 모읍니다. [릴리스 생성 코드](../scripts/release.mjs)는 이 파일의 크기와 SHA-256을 서명 목록에 포함합니다.
 
 - `npm run stage` 실행 후 `bundle/licenses.txt`에서 최신 빌드의 고지를 확인할 수 있습니다.
-- 웹 서버에서 최신 고지는 `/licenses.txt`, 설치한 빌드의 고지는 `/releases/<빌드 번호>/licenses.txt`로 엽니다. 예를 들어 **설정 > 업데이트**에 `Padux v0.1.0 #4`가 표시되면 `/releases/4/licenses.txt`를 사용합니다. 설치 후 빌드별 경로는 오프라인에서도 열립니다.
+- 웹 서버에서 최신 고지는 `/licenses.txt`, 설치한 빌드의 고지는 `/releases/<빌드 번호>/licenses.txt`로 엽니다. 빌드 번호는 Linux 실행 중 **설정 > 호환성 검사 기록 > 검사 기록 준비**로 만든 JSON 파일의 `release` 값입니다. 설치 후 빌드별 경로는 오프라인에서도 열립니다.
 - 패키지를 교체할 때는 Vite가 수집하지 않는 Worker 전용 모듈, WASM 내부 코드, 글꼴, 스타일 및 추가 고지 파일도 확인하세요.
 
 | 구성 요소 | 라이선스와 고지 |

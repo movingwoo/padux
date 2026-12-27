@@ -1,13 +1,30 @@
 import { test, expect, webkit, type Page } from "@playwright/test"
 import { once } from "node:events"
 import { hashPassword } from "../relay/credentials.ts"
+import { buildVersion } from "../scripts/build-version.ts"
 import { paduxServer } from "../scripts/serve.ts"
 import pins from "../scripts/pins.json" with { type: "json" }
+import type { Release } from "../src/core/release.ts"
 
-const build = Number(process.env.PADUX_RELEASE || pins.release)
+const candidateVersion = "0.1.1"
 
 function btn(p: Page, name: string) {
   return p.getByRole("button", { name, exact: true })
+}
+async function checkCurrentVersion(p: Page, version?: string) {
+  const dialog = p.getByRole("dialog")
+  const current = dialog.locator(".row").filter({ hasText: "현재 버전" })
+  await expect(current.locator("strong")).toHaveText(version ? "Padux v" + version : "Padux 개발용 빌드")
+  await expect(dialog).not.toContainText(/#\d+/)
+}
+async function checkVersion(p: Page, version?: string) {
+  await btn(p, "설정").click()
+  const dialog = p.getByRole("dialog")
+  const updates = dialog.getByRole("button", { name: /업데이트/ })
+  await expect(updates).toHaveAccessibleName("업데이트 " + (version ? "v" + version : "개발용 빌드"))
+  await updates.click()
+  await checkCurrentVersion(p, version)
+  await btn(p, "닫기").click()
 }
 function observe(p: Page) {
   const errors: string[] = []
@@ -60,6 +77,7 @@ test("cold start registers before isolation and waits for a distribution choice"
   expect(response.headers()["cross-origin-embedder-policy"]).toBeUndefined()
   await p.goto("/")
   await expect(btn(p, "설치하고 시작")).toBeEnabled()
+  await checkVersion(p, buildVersion)
   expect(await p.evaluate(() => [crossOriginIsolated, !!navigator.serviceWorker.controller])).toEqual([
     true,
     true,
@@ -436,18 +454,36 @@ test("a GitHub release alone cannot stage a build or affect offline data", async
   await expect(dialog).toContainText("./install.sh --update")
   await expect(dialog.getByRole("button", { name: /업데이트 준비/ })).toHaveCount(0)
   await btn(p, "닫기").click()
+  await btn(p, "설정").click()
+  await expect(btn(p, "업데이트 호스트 업데이트")).toBeVisible()
+  await btn(p, "닫기").click()
   await btn(p, "오프라인").click()
   await offline(p)
   await stop(p)
   expect(checks).toBe(2)
 })
 
+async function signedCandidate(edit: (release: Release) => void) {
+  const { readFileSync } = await import("node:fs")
+  const { sign } = await import("node:crypto")
+  const envelope = JSON.parse(readFileSync(".cache/next/updates/stable.json", "utf8"))
+  const release = JSON.parse(envelope.payload)
+  edit(release)
+  envelope.payload = JSON.stringify(release)
+  envelope.signature = sign("sha256", Buffer.from(envelope.payload), {
+    key: readFileSync(process.env.PADUX_KEY || ".local/dev.pem"),
+    dsaEncoding: "ieee-p1363",
+  }).toString("base64")
+  return { envelope, release }
+}
+
 async function stageNext(p: Page) {
   const context = p.context()
   const downloads: string[] = []
-  const { readFileSync } = await import("node:fs")
-  const envelope = JSON.parse(readFileSync(".cache/next/updates/stable.json", "utf8"))
-  const release = JSON.parse(envelope.payload)
+  const { envelope, release } = await signedCandidate((r) => {
+    r.version = candidateVersion
+    r.summary = "Padux v" + candidateVersion
+  })
   await context.route("**/updates/github.json", (route) => route.fulfill({ status: 503 }))
   await context.route("**/updates/stable.json", (route) => route.fulfill({ json: envelope }))
   for (const f of [...release.files, release.alpine]) {
@@ -502,9 +538,8 @@ test("WebKit accepts the trial frame's signed update and reopens the Alpine disk
     await btn(p, "오프라인").click()
     await btn(p, "설정").click()
     await p.getByRole("button", { name: /업데이트/ }).click()
-    await expect(
-      p.getByRole("dialog").getByText(new RegExp(`^Padux(?: v[0-9.]+)? #${build + 1}$`)),
-    ).toBeVisible()
+    await checkCurrentVersion(p, buildVersion)
+    await expect(p.getByRole("dialog")).toContainText("업데이트 완료")
     await btn(p, "닫기").click()
     await offline(p)
     await stop(p)
@@ -531,10 +566,14 @@ test("closing a tab during candidate startup retains the previous release and pr
   const next = await context.newPage()
   await next.goto("/")
   await btn(next, "오프라인").click()
+  await expect(btn(next, "업데이트 가능 · v" + candidateVersion)).toBeVisible()
   await btn(next, "설정").click()
   const settings = next.getByRole("dialog")
-  await settings.getByRole("button", { name: /업데이트/ }).click()
-  await expect(settings.getByText(new RegExp(`^Padux(?: v[0-9.]+)? #${build}$`))).toBeVisible()
+  await btn(next, "업데이트 새 버전").click()
+  await checkCurrentVersion(next, buildVersion)
+  await expect(
+    settings.getByRole("heading", { name: "Padux v" + candidateVersion, exact: true }),
+  ).toBeVisible()
   await btn(next, "닫기").click()
   await offline(next)
   await stop(next)
@@ -549,11 +588,9 @@ test("signed update, unchanged Debian reuse, candidate boot, rollback", async ({
   expect(downloads).not.toContain("image")
   await btn(p, "저장 후 재시작").click()
   await expect(p.getByRole("dialog")).toBeHidden({ timeout: 90000 })
-  await btn(p, "설정").click()
-  await expect(p.getByRole("button", { name: /업데이트/ })).toContainText("#" + (build + 1))
+  await checkVersion(p, candidateVersion)
   expect(downloads).not.toContain("kernel")
   expect(downloads).not.toContain("image")
-  await btn(p, "닫기").click()
   await btn(p, "오프라인").click()
   await btn(p, "시작하기").click()
   await expect(p.locator(".terminal")).toContainText("~/Projects")
@@ -564,8 +601,7 @@ test("signed update, unchanged Debian reuse, candidate boot, rollback", async ({
   await p.getByRole("button", { name: /업데이트/ }).click()
   await p.getByRole("button", { name: /이전 버전으로 복구/ }).click()
   await expect(p.getByRole("dialog")).toBeHidden()
-  await btn(p, "설정").click()
-  await expect(p.getByRole("button", { name: /업데이트/ })).toContainText("#" + build)
+  await checkVersion(p, buildVersion)
   expect(errors).toEqual([])
 })
 
@@ -644,8 +680,6 @@ test("incompatible candidate uses a clone and the original still boots after fai
   page: p,
   context,
 }) => {
-  const { readFileSync } = await import("node:fs")
-  const { sign } = await import("node:crypto")
   await install(p)
   await shell(p, "echo old-slot > old.txt; cat old.txt")
   await stop(p)
@@ -657,14 +691,9 @@ test("incompatible candidate uses a clone and the original still boots after fai
       return list.sort()
     })
   const before = await disks()
-  const envelope = JSON.parse(readFileSync(".cache/next/updates/stable.json", "utf8"))
-  const candidate = JSON.parse(envelope.payload)
-  candidate.components.debian = "incompatible-test-image"
-  envelope.payload = JSON.stringify(candidate)
-  envelope.signature = sign("sha256", Buffer.from(envelope.payload), {
-    key: readFileSync(process.env.PADUX_KEY || ".local/dev.pem"),
-    dsaEncoding: "ieee-p1363",
-  }).toString("base64")
+  const { envelope, release: candidate } = await signedCandidate((r) => {
+    r.components.debian = "incompatible-test-image"
+  })
   await context.route("**/updates/stable.json", (route) => route.fulfill({ json: envelope }))
   for (const f of [...candidate.files, candidate.alpine]) {
     await context.route("**" + f.url, (route) => route.fulfill({ path: ".cache/next" + f.url }))
@@ -845,9 +874,7 @@ test("both distributions survive an Alpine restore and staged upgrade", async ({
   const downloads = await stageNext(p)
   await btn(p, "저장 후 재시작").click()
   await expect(p.getByRole("dialog")).toBeHidden({ timeout: 90000 })
-  await btn(p, "설정").click()
-  await expect(p.getByRole("button", { name: /업데이트/ })).toContainText("#" + (build + 1))
-  await btn(p, "닫기").click()
+  await checkVersion(p, candidateVersion)
   expect(downloads).not.toContain("image")
   await btn(p, "오프라인").click()
   await context.setOffline(true)

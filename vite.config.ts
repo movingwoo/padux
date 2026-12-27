@@ -2,6 +2,7 @@ import { defineConfig, type ViteDevServer, type PreviewServer } from "vite"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 import { readFileSync, existsSync } from "node:fs"
+import { buildVersion } from "./scripts/build-version.ts"
 import { setHeaders } from "./scripts/headers.ts"
 import pins from "./scripts/pins.json" with { type: "json" }
 
@@ -20,6 +21,7 @@ export default defineConfig({
   appType: "mpa",
   define: {
     __RELEASE__: Number(process.env.PADUX_RELEASE || pins.release),
+    __PRODUCT_VERSION__: JSON.stringify(buildVersion) ?? "undefined",
     __PUBLIC_KEY__: JSON.stringify(
       existsSync(".cache/public.txt") ? readFileSync(".cache/public.txt", "utf8") : "",
     ),

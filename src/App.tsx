@@ -41,7 +41,7 @@ import {
   type Progress,
 } from "./core/install.ts"
 import { compatible, needsCopy, type Release } from "./core/release.ts"
-import { newer, productName } from "./core/version.ts"
+import { newer, productName, versionLabel } from "./core/version.ts"
 import { diskInfo } from "./core/disk.ts"
 import { prepareSwitch, rollback } from "./core/upgrade.ts"
 import { session, SessionError, logout, type Session } from "./core/auth.ts"
@@ -580,8 +580,10 @@ export function App() {
     if (!ok && name === "sandbox") alert("Codex 샌드박스 검사 실패 · 보호 설정과 호환성을 확인하세요.")
   }
   const current = s.active?.release
+  const version = current?.version ?? __PRODUCT_VERSION__
   const showPending = proposed && proposed.number !== current?.number
   const hostUpdate = s.github && newer(s.github.version, (proposed ?? current)?.version)
+  const updateStatus = showPending ? "새 버전" : hostUpdate ? "호스트 업데이트" : undefined
   const link = (target: Panel, icon: React.ReactNode, extra?: string) => (
     <button className="item" onClick={() => setPanel(target)}>
       <span>
@@ -869,11 +871,7 @@ export function App() {
           )}
           {panel === "settings" && (
             <>
-              {link(
-                "updates",
-                <RefreshCw />,
-                showPending ? "새 버전" : hostUpdate ? "호스트 업데이트" : "#" + __RELEASE__,
-              )}
+              {link("updates", <RefreshCw />, updateStatus ?? versionLabel(version))}
               {link("network", <Globe2 />)}
               {guest && !guest.recovery && <UsagePanel {...live} />}
               <h3>{names[distro]} 실행 환경</h3>
@@ -972,9 +970,7 @@ export function App() {
           )}
           {panel === "updates" && (
             <>
-              <Row name="현재 버전">
-                {productName(current?.version)} #{__RELEASE__}
-              </Row>
+              <Row name="현재 버전">{productName(version)}</Row>
               {s.github !== undefined && (
                 <Row name="GitHub 릴리스">{s.github ? productName(s.github.version) : "확인 불가"}</Row>
               )}
@@ -988,7 +984,7 @@ export function App() {
               <Row name="마지막 확인">{date(s.checked)}</Row>
               {s.last && (
                 <Row name="마지막 작업">
-                  #{s.last.number} · {s.last.stage} {s.last.ok ? "완료" : "실패"}
+                  {s.last.stage} {s.last.ok ? "완료" : "실패"}
                 </Row>
               )}
               <button className="secondary" disabled={!online} onClick={() => run("업데이트 확인", check)}>
@@ -1004,10 +1000,9 @@ export function App() {
                 ))}
               {current && proposed && showPending && (
                 <>
-                  <h3>
-                    {productName(proposed.version)} #{proposed.number}
-                  </h3>
-                  {proposed.summary !== productName(proposed.version) && <Note>{proposed.summary}</Note>}
+                  <h3>{productName(proposed.version)}</h3>
+                  {proposed.summary !== productName(proposed.version) &&
+                    proposed.summary !== versionLabel(proposed.version) && <Note>{proposed.summary}</Note>}
                   <Row name="다운로드">{sizes ? bytes(sizes.download) : "계산 중"}</Row>
                   <Row name="필요 공간 · 디스크 사본 포함">
                     {sizes ? bytes(sizes.download + sizes.copy + 8 * 1024 * 1024) : "계산 중"}
@@ -1061,7 +1056,7 @@ export function App() {
                     }
                   >
                     <RotateCcw />
-                    이전 버전으로 복구 · #{s.previous.release.number}
+                    이전 버전으로 복구 · {versionLabel(s.previous.release.version)}
                   </button>
                 </>
               )}

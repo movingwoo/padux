@@ -2,6 +2,7 @@
 import { access, copyFile, mkdir, readFile, rename, constants } from "node:fs/promises"
 import { createHash, randomUUID } from "node:crypto"
 import { verify, allFiles } from "../src/core/release.ts"
+import { productName } from "../src/core/version.ts"
 const target = "bundle"
 const source = "dist"
 const key = await readFile(".cache/public.txt", "utf8")
@@ -42,4 +43,4 @@ for (const { url } of release.files) {
 await replace("/_headers")
 await mkdir(target + "/updates", { recursive: true })
 await replace("/updates/stable.json")
-console.log("bundle/ · Padux #" + release.number)
+console.log("bundle/ · " + productName(release.version))
