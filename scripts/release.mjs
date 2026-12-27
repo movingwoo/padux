@@ -4,13 +4,8 @@ import { createHash, sign } from "node:crypto"
 import pkg from "../package.json" with { type: "json" }
 import { licenses } from "./licenses.mjs"
 import pins from "./pins.json" with { type: "json" }
-import { productName, versionParts } from "../src/core/version.ts"
-
-const version = await readFile(new URL("./release-version.txt", import.meta.url), "utf8").catch((error) => {
-  if (error.code !== "ENOENT") throw error
-  return pkg.version
-})
-if (version !== undefined && !versionParts(version)) throw Error("설치 파일 릴리스 버전 오류")
+import { productName } from "../src/core/version.ts"
+import { buildVersion as version } from "./build-version.ts"
 
 const output = process.env.PADUX_NEXT ? ".cache/next" : "dist"
 const number = Number(process.env.PADUX_RELEASE || pins.release)
@@ -92,5 +87,5 @@ const key = await readFile(process.env.PADUX_KEY || ".local/dev.pem")
 const signature = sign("sha256", Buffer.from(payload), { key, dsaEncoding: "ieee-p1363" }).toString("base64")
 await writeFile(output + "/updates/stable.json", JSON.stringify({ payload, signature }))
 console.log(
-  `Padux #${number} · ${files.length + 1} files · ${(files.reduce((a, b) => a + b.size, alpine.size) / 1048576).toFixed(1)} MiB`,
+  `${productName(version)} · ${files.length + 1} files · ${(files.reduce((a, b) => a + b.size, alpine.size) / 1048576).toFixed(1)} MiB`,
 )

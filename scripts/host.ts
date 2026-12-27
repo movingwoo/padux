@@ -227,7 +227,7 @@ export async function runHost(root: string, args: string[]) {
     const release = await latest()
     const active = installed ? await manifest(before, signingKey(root), 0, 0) : undefined
     console.log("GitHub · " + productName(release.version) + (release.ready ? "" : " · 설치 파일 준비 중"))
-    if (active) console.log("호스트 · " + productName(active.version) + " #" + active.number)
+    if (active) console.log("호스트 · " + productName(active.version))
     console.log(
       newer(release.version, active?.version) ? "새 릴리스가 있습니다." : "설치된 버전이 최신입니다.",
     )

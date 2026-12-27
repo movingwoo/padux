@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 import { bytes } from "../core/install.ts"
 import { slotFor, type State } from "../core/state.ts"
+import { versionLabel } from "../core/version.ts"
 import { Note } from "./shared.tsx"
 
 function Chip() {
@@ -221,7 +222,7 @@ export function Home({
           {ready && (
             <button onClick={updates} className="simple">
               <Check />
-              {s.pending ? "업데이트 가능 · #" + s.pending.number : "오프라인 설치 완료"}
+              {s.pending ? "업데이트 가능 · " + versionLabel(s.pending.version) : "오프라인 설치 완료"}
               <ChevronRight />
             </button>
           )}
