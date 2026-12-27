@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { FolderOpen, Files as FileIcon, Unplug, Copy, PackageOpen } from "lucide-react"
 import type { Mount } from "unkernel/web"
 import type { Guest } from "../guest/linux.ts"
@@ -17,6 +17,7 @@ import { Note, SaveFile, type Run } from "./shared.tsx"
 
 type Props = {
   guest: Guest
+  active: boolean
   run: Run
   error: (m: string) => void
   blocked: boolean
@@ -39,16 +40,19 @@ function List({ paths }: { paths: string[] }) {
     </details>
   )
 }
-export function Files({ guest, run, error, blocked, project, choose }: Props) {
+export function Files({ guest, active, run, error, blocked, project, choose }: Props) {
   const vm = guest.vm
   const folder = useRef<HTMLInputElement>(null)
   const pick = useRef<HTMLInputElement>(null)
   const [fs, setFs] = useState<Selection>()
   const [mount, setMount] = useState<Mount>()
   const [name, setName] = useState("")
-  const [path, setPath] = useState(project.slice(projectRoot.length + 1))
-  const [output, setOutput] = useState<Awaited<ReturnType<typeof exportProject>>>()
+  const [path, setPath] = useState("")
   const [copied, setCopied] = useState("")
+  const [copyRevision, setCopyRevision] = useState(0)
+  useEffect(() => {
+    setPath(project.slice(projectRoot.length + 1))
+  }, [project])
   function select(input: HTMLInputElement) {
     const files = Array.from(input.files ?? [])
     input.value = ""
@@ -156,8 +160,9 @@ export function Files({ guest, run, error, blocked, project, choose }: Props) {
                     const dest = await copyProject(vm, fs, name, guest.writeSignal)
                     await sync(vm)
                     choose(dest)
-                    setOutput(undefined)
+                    // A terminal may have moved the old project, freeing the same name.
                     setPath(name)
+                    setCopyRevision((n) => n + 1)
                     setCopied(name)
                     setName(await nextName(vm, name))
                   })
@@ -171,7 +176,9 @@ export function Files({ guest, run, error, blocked, project, choose }: Props) {
           )}
         </>
       )}
-      {copied && <Note>복사 완료 · 새 터미널의 작업 위치는 ~/Projects/{copied}입니다.</Note>}
+      {copied && project === projectRoot + "/" + copied && (
+        <Note>복사 완료 · 새 터미널의 작업 위치는 ~/Projects/{copied}입니다.</Note>
+      )}
       <h3>Linux에서 내보내기</h3>
       <label>
         ~/Projects 아래 파일 또는 폴더
@@ -180,22 +187,45 @@ export function Files({ guest, run, error, blocked, project, choose }: Props) {
           placeholder="프로젝트/파일.txt"
           spellCheck={false}
           autoCapitalize="off"
-          onChange={(e) => {
-            setPath(e.target.value)
-            setOutput(undefined)
-          }}
+          onChange={(e) => setPath(e.target.value)}
         />
       </label>
+      {active && (
+        <ExportActions key={copyRevision + ":" + path} path={path} guest={guest} run={run} error={error} />
+      )}
+    </>
+  )
+}
+
+// Keep the read-only mount alive, but discard prepared bytes when the panel closes or the path changes.
+function ExportActions({
+  path,
+  guest,
+  run,
+  error,
+}: Pick<Props, "guest" | "run" | "error"> & { path: string }) {
+  const [output, setOutput] = useState<Awaited<ReturnType<typeof exportProject>>>()
+  return (
+    <>
       <button
         className="secondary"
         disabled={!path}
-        onClick={() => run("내보낼 파일 준비", async () => setOutput(await exportProject(vm, path)))}
+        onClick={() =>
+          run("내보낼 파일 준비", async () => {
+            setOutput(undefined)
+            setOutput(await exportProject(guest.vm, path))
+          })
+        }
       >
         <PackageOpen />
         내보내기 준비
       </button>
       {output && (
         <>
+          <Note>
+            <div className="break-all">~/Projects/{path}</div>
+            준비 시각 · {new Date(output.file.lastModified).toLocaleString("ko-KR")}
+          </Note>
           <List paths={output.list} />
           <Note warn={output.warning}>
             {output.warning

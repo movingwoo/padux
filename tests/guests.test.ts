@@ -10,7 +10,7 @@ import {
   createKernel,
   loadKernelModule,
 } from "unkernel/node"
-import { Selection, command, copyProject, nextName, exportProject } from "../src/guest/files.ts"
+import { Selection, command, copyProject, nextName, exportProject, projectRoot } from "../src/guest/files.ts"
 import { persistent } from "../src/guest/programs.ts"
 import { halt } from "../src/guest/linux.ts"
 import pins from "../scripts/pins.json" with { type: "json" }
@@ -46,6 +46,17 @@ for (const distro of ["debian", "alpine"] as const)
           if (cpus === 2) {
             const source = new File(["hello"], name)
             Object.defineProperty(source, "webkitRelativePath", { value: project + "/" + name })
+            const missing = new File(["unreadable"], "missing.txt")
+            Object.defineProperty(missing, "webkitRelativePath", { value: project + "/nested/missing.txt" })
+            missing.slice = () => {
+              throw Error("file provider disconnected")
+            }
+            const interrupted = new Selection([source, missing])
+            const failedMount = await vm.mount("/mnt/ipad", interrupted, { readOnly: true })
+            await assert.rejects(copyProject(vm, interrupted, project), /missing\.txt|I\/O error/)
+            await failedMount.unmount()
+            assert.equal(await command(vm, "ls", ["-A", projectRoot]), "")
+
             const fs = new Selection([source])
             const mount = await vm.mount("/mnt/ipad", fs, { readOnly: true })
             const original = "/mnt/ipad/" + project + "/" + name
@@ -54,6 +65,7 @@ for (const distro of ["debian", "alpine"] as const)
             assert.equal(await nextName(vm, project), project)
             const dest = await copyProject(vm, fs, project)
             await assert.rejects(copyProject(vm, fs, project))
+            assert.equal(await command(vm, "ls", ["-A", projectRoot]), project)
             assert.equal(await nextName(vm, project), project + "-2")
             const pty = await vm.spawn("sh", ["-ec", "stty size; echo changed > 테스트.txt"], {
               cols: 88,

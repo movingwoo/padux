@@ -1,12 +1,18 @@
 import { createPublicKey, createHash } from "node:crypto"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
+import { once } from "node:events"
 import { constants, existsSync, readFileSync } from "node:fs"
-import { access, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { access, copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import { allFiles, verify, type Release } from "../src/core/release.ts"
 import { newer, productName } from "../src/core/version.ts"
 import { downloadArchive, installer, latest, type Published } from "./github.ts"
+import { control } from "./control.ts"
+import { serverPort } from "./config.ts"
+import { configurePassword } from "./password.ts"
+import { manage } from "./service.ts"
 
 const pointer = ".local/active"
 export function activeSource(root: string) {
@@ -29,11 +35,47 @@ async function manifest(source: string, key: string, minimum: number, now: numbe
   return verify(envelope, pub, minimum, now)
 }
 
-function build(source: string, env: NodeJS.ProcessEnv) {
-  const options = { cwd: source, env, stdio: "inherit" as const }
-  execFileSync("npm", ["ci", "--include=dev"], options)
-  execFileSync("npm", ["run", "build"], options)
-  execFileSync("npm", ["run", "stage"], options)
+// npm can leave a shell and its build tools running after its own exit.
+async function stopBuild(pid: number) {
+  function send(signal: NodeJS.Signals | 0) {
+    try {
+      process.kill(-pid, signal)
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error
+      return false
+    }
+  }
+  if (!send("SIGTERM")) return
+  for (let i = 0; i < 20; i++) {
+    await delay(50)
+    if (!send(0)) return
+  }
+  send("SIGKILL")
+}
+
+async function build(source: string, env: NodeJS.ProcessEnv, stop?: AbortSignal) {
+  // Keep the local control socket responsive during an automatic update.
+  for (const args of [
+    ["ci", "--include=dev"],
+    ["run", "build"],
+    ["run", "stage"],
+  ]) {
+    stop?.throwIfAborted()
+    const child = spawn("npm", args, { cwd: source, env, stdio: "inherit", detached: !!stop })
+    let stopping: Promise<void> | undefined
+    const cancel = () => {
+      if (child.pid) stopping = stopBuild(child.pid)
+    }
+    stop?.addEventListener("abort", cancel, { once: true })
+    try {
+      const [code, signal] = await once(child, "exit")
+      if (code !== 0) throw Error("npm " + args.join(" ") + " 실패 · " + (signal || code))
+    } finally {
+      stop?.removeEventListener("abort", cancel)
+      await stopping
+    }
+  }
 }
 
 export function unpack(archive: string, directory: string) {
@@ -68,9 +110,15 @@ export function unpack(archive: string, directory: string) {
   execFileSync("tar", ["-xf", archive, "-C", directory])
 }
 
-type Build = (source: string, env: NodeJS.ProcessEnv) => void | Promise<void>
+type Build = (source: string, env: NodeJS.ProcessEnv, stop?: AbortSignal) => void | Promise<void>
 
-export async function updateHost(root: string, release: Published, request = fetch, compile: Build = build) {
+export async function updateHost(
+  root: string,
+  release: Published,
+  request = fetch,
+  compile: Build = build,
+  stop?: AbortSignal,
+) {
   const key = signingKey(root)
   const previous = activeSource(root)
   // Expiration affects new installs. An expired, signed build can still be upgraded.
@@ -83,11 +131,16 @@ export async function updateHost(root: string, release: Published, request = fet
   const source = join(staging, "padux")
   try {
     const archive = join(staging, asset.name)
-    await writeFile(archive, await downloadArchive(asset, request), { mode: 0o600 })
+    await writeFile(archive, await downloadArchive(asset, request, stop), { mode: 0o600 })
+    stop?.throwIfAborted()
     unpack(archive, staging)
     await rm(archive)
     if ((await readFile(join(source, "scripts/release-version.txt"), "utf8")) !== release.version)
       throw Error("설치 파일 버전 불일치")
+    // API 1 supports Argon2id credentials, the control socket and the host commands.
+    const pkg = JSON.parse(await readFile(join(source, "package.json"), "utf8"))
+    if (pkg.paduxHostApi !== 1)
+      throw Error("이 설치 파일은 현재 중계 비밀번호 형식 및 서버 제어 명령과 호환되지 않습니다.")
     await access(join(source, "install.sh"), constants.X_OK)
     const pins = JSON.parse(await readFile(join(source, "scripts/pins.json"), "utf8"))
     const number = Math.max(pins.release, current.number + 1)
@@ -98,8 +151,10 @@ export async function updateHost(root: string, release: Published, request = fet
     env.PADUX_SUMMARY = productName(release.version)
     delete env.PADUX_EXPIRES
     await cp(join(previous, "bundle"), join(source, "bundle"), { recursive: true })
-    await compile(source, env)
+    await compile(source, env, stop)
+    stop?.throwIfAborted()
     await verifyCandidate(source, await manifest(source, key, number, Date.now()), release.version, number)
+    stop?.throwIfAborted()
     execFileSync(
       process.execPath,
       [
@@ -118,6 +173,7 @@ export async function updateHost(root: string, release: Published, request = fet
     const lock = join(root, ".local/activate.lock")
     await mkdir(lock)
     try {
+      stop?.throwIfAborted()
       if (activeSource(root) !== previous) throw Error("다른 호스트 업데이트가 진행되었습니다.")
       await rename(temp, join(root, pointer))
     } finally {
@@ -148,9 +204,23 @@ function buildEnvironment() {
 }
 
 export async function runHost(root: string, args: string[]) {
+  process.chdir(root)
   const command = args[0]
-  if (args.length > 1 || (command && !["--check", "--update"].includes(command)))
-    throw Error("사용법 · ./install.sh [--check | --update]")
+  const commands = [
+    "--password",
+    "--check",
+    "--update",
+    "--start",
+    "--stop",
+    "--status",
+    "--foreground",
+    "--service",
+    "--unregister",
+  ]
+  if (args.length > 1 || (args.length && !commands.includes(command)))
+    throw Error("사용법 · ./install.sh [" + commands.join(" | ") + "]")
+  if (command === "--password") return configurePassword(true)
+  if (["--stop", "--status", "--unregister"].includes(command)) return manage(root, command)
   const before = activeSource(root)
   const installed = existsSync(join(before, "bundle/updates/stable.json"))
   if (command === "--check") {
@@ -163,27 +233,51 @@ export async function runHost(root: string, args: string[]) {
     )
     return
   }
+  if (!installed && (before !== root || command === "--start" || command === "--update"))
+    throw Error("먼저 ./install.sh로 설치하세요.")
+  if (command !== "--update") {
+    serverPort(root)
+    if (!command || command === "--service" || !installed) await configurePassword()
+    else if (!existsSync(".local/wisp.password"))
+      throw Error("중계 비밀번호가 없습니다. ./install.sh로 설정하세요.")
+  }
+  if (!installed) await build(root, buildEnvironment())
+  // Older installers delegate to the active host, but lack the shortcut scripts.
+  if ((!command || command === "--service") && before !== root) {
+    for (const script of ["start.sh", "stop.sh", "status.sh"]) {
+      const dest = join(root, script)
+      if (!existsSync(dest)) await copyFile(join(before, script), dest, constants.COPYFILE_EXCL)
+    }
+  }
+  if (!command) {
+    console.log(
+      "Padux 설치 완료 · 포트 설정은 padux.config.json · 시작은 ./start.sh · 자동 실행 등록은 ./install.sh --service",
+    )
+    return
+  }
+  if (command === "--start" || command === "--service") return manage(root, command)
+  const owner = command === "--foreground" ? await control() : undefined
+  const stop = owner?.signal
   if (command === "--update" || (installed && process.env.PADUX_AUTO_UPDATE === "1")) {
-    if (!installed) throw Error("먼저 ./install.sh로 설치하세요.")
     try {
-      const release = await latest()
-      const changed = await updateHost(root, release)
+      const release = await latest(fetch, stop)
+      const changed = await updateHost(root, release, fetch, build, stop)
       console.log(
         changed
-          ? productName(release.version) + (command ? " 준비 완료 · 호스트를 다시 시작하세요." : " 적용 완료")
+          ? productName(release.version) +
+              (command === "--update" ? " 준비 완료 · 호스트를 다시 시작하세요." : " 적용 완료")
           : "설치된 버전이 최신입니다.",
       )
     } catch (error) {
-      if (command) throw error
+      if (stop?.aborted) return
+      if (command === "--update") throw error
       console.warn("호스트 업데이트 실패 · 기존 설치본으로 시작합니다.", (error as Error).message)
     }
-    if (command) return
-  } else if (!installed && before === root) {
-    build(root, buildEnvironment())
+    if (command === "--update" || stop?.aborted) return
   }
   const source = activeSource(root)
   const { serve } = await import(pathToFileURL(join(source, "scripts/serve.ts")).href)
-  serve(root, source)
+  await serve(root, source, owner)
 }
 
 if (import.meta.main) {

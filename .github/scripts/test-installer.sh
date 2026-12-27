@@ -22,7 +22,7 @@ if [[ -n "$version" ]]; then
   set -- "--add-virtual-file=padux/scripts/release-version.txt:$version"
 fi
 git archive --prefix=padux/ --output="$archive" "$@" HEAD -- \
-  .gitignore CHANGELOG.md LICENSE README.md docs index.html install.sh \
+  .gitignore CHANGELOG.md LICENSE README.md docs index.html install.sh start.sh stop.sh status.sh \
   package.json package-lock.json playwright.config.ts public relay scripts src tests \
   tsconfig.json vite.config.ts
 
@@ -32,29 +32,64 @@ case "$archive" in
   *.tar.gz) tar -xzf "$archive" ;;
 esac
 cd padux
-test -x install.sh
+for script in install.sh start.sh stop.sh status.sh; do
+  test -x "$script"
+  sh -n "$script"
+done
 for path in .local .cache node_modules dist bundle; do
   test ! -e "$path"
 done
 
 export HOST=127.0.0.1 PORT=18080
-./install.sh &
-server=$!
-trap 'kill "$server" 2>/dev/null || true' EXIT
-for _ in {1..300}; do
-  kill -0 "$server"
-  if [[ -s .local/wisp.password ]] && curl -fsS --max-time 3 "http://$HOST:$PORT/" -o /dev/null; then
-    curl -fsS "http://$HOST:$PORT/auth/login" | grep -q 'type="password"'
-    test -s .local/dev.pem
-    test -s bundle/updates/stable.json
-    if [[ -n "$version" ]]; then
-      node -e 'const r = require("./bundle/updates/stable.json"); if(JSON.parse(r.payload).version !== process.argv[1]) process.exit(1)' "$version"
-    fi
-    # Exercise the host updater with this platform's tar implementation.
-    node --test tests/updates.test.ts
-    exit 0
-  fi
-  sleep 1
-done
-echo "Installer did not start the HTTP server and relay within five minutes" >&2
-exit 1
+node --input-type=module -e '
+  import { randomBytes } from "node:crypto"
+  const password = randomBytes(24).toString("base64url")
+  process.stdout.write((password + "\n").repeat(2))
+' | ./install.sh
+test -s .local/dev.pem
+test -s bundle/updates/stable.json
+test -s .local/wisp.password
+node -e 'if (require("./padux.config.json").port !== 8484) process.exit(1)'
+node -e 'if (JSON.parse(require("node:fs").readFileSync(".local/wisp.password", "utf8")).algorithm !== "argon2id") process.exit(1)'
+./install.sh </dev/null
+if [[ -n "$version" ]]; then
+  node -e 'const r = require("./bundle/updates/stable.json"); if(JSON.parse(r.payload).version !== process.argv[1]) process.exit(1)' "$version"
+fi
+
+stopped() {
+  local status=0
+  ./status.sh || status=$?
+  test "$status" = 3
+}
+
+stopped
+trap './stop.sh' EXIT
+./start.sh
+./status.sh
+curl -fsS --max-time 3 "http://$HOST:$PORT/" -o /dev/null
+curl -fsS "http://$HOST:$PORT/auth/login" | grep -q 'type="password"'
+test -s .local/wisp.password
+cp .local/wisp.password .local/original.password
+./stop.sh
+stopped
+./start.sh
+cmp .local/original.password .local/wisp.password
+./stop.sh
+trap - EXIT
+
+# Hosted runners may lack a user session. Test the native manager when available.
+if systemctl --user show --property=Version >/dev/null 2>&1 || launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+  trap './install.sh --unregister' EXIT
+  ./install.sh --service
+  ./status.sh
+  ./stop.sh
+  stopped
+  ./start.sh
+  curl -fsS --max-time 3 "http://$HOST:$PORT/auth/login" -o /dev/null
+  ./install.sh --unregister
+  trap - EXIT
+  stopped
+fi
+
+# Exercise the host updater with this platform's tar implementation.
+node --test tests/updates.test.ts tests/service.test.ts

@@ -1,5 +1,6 @@
 import { test, expect, webkit, type Page } from "@playwright/test"
 import { once } from "node:events"
+import { hashPassword } from "../relay/credentials.ts"
 import { paduxServer } from "../scripts/serve.ts"
 import pins from "../scripts/pins.json" with { type: "json" }
 
@@ -136,6 +137,8 @@ test("fresh install, range, PTY, Korean files, split, lock, offline cold boot", 
     .first()
     .setInputFiles({ name: "문서.txt", mimeType: "text/plain", buffer: Buffer.from("안녕하세요") })
   await btn(p, "연결").click()
+  await btn(p, "닫기").click()
+  await btn(p, "파일").click()
   await btn(p, "작업 사본 만들기").click()
   await expect(p.getByText(/복사 완료/)).toBeVisible()
   await btn(p, "연결 해제").click()
@@ -154,6 +157,70 @@ test("fresh install, range, PTY, Korean files, split, lock, offline cold boot", 
   await stop(p)
   expect(errors).toEqual([])
   expect(sent).toEqual([])
+})
+
+test("project exports expire on close, directory change and same-name reimport", async ({ page: p }) => {
+  await install(p)
+  await shell(p, "mkdir A B; echo first-$(uname -m) > A/note.txt; cat A/note.txt")
+  await expect(p.locator(".terminal")).toContainText("first-aarch64")
+  const path = p.getByPlaceholder("프로젝트/파일.txt")
+  const download = p.getByRole("link", { name: "다운로드" })
+  const prepare = async () => {
+    await btn(p, "내보내기 준비").click()
+    await expect(download).toHaveAttribute("download", "note.txt")
+    await expect(download).toHaveAttribute("href", /^blob:/)
+    return download.evaluate(async (link) => (await fetch(link.getAttribute("href")!)).text())
+  }
+  await btn(p, "파일").click()
+  await path.fill("A/note.txt")
+  expect(await prepare()).toBe("first-aarch64\n")
+  await btn(p, "닫기").click()
+  await shell(p, "echo updated-$(uname -m) > A/note.txt; cat A/note.txt")
+  await expect(p.locator(".terminal")).toContainText("updated-aarch64")
+  await btn(p, "파일").click()
+  await expect(download).toHaveCount(0)
+  await expect(path).toHaveValue("A/note.txt")
+  expect(await prepare()).toBe("updated-aarch64\n")
+  await expect(p.getByRole("dialog")).toContainText("~/Projects/A/note.txt")
+  await expect(p.getByRole("dialog")).toContainText("준비 시각")
+  await path.fill("B")
+  await expect(download).toHaveCount(0)
+  await path.fill("A/note.txt")
+  await prepare()
+  await btn(p, "닫기").click()
+  await btn(p, "개발 도구").click()
+  await p.getByPlaceholder("프로젝트 이름 · 비우면 기본 경로").fill("B")
+  await btn(p, "작업 위치 선택").click()
+  await expect(p.getByRole("dialog")).toContainText("현재 경로 · /home/user/Projects/B")
+  await btn(p, "닫기").click()
+  await btn(p, "파일").click()
+  await expect(path).toHaveValue("B")
+  await expect(download).toHaveCount(0)
+  await btn(p, "닫기").click()
+  // The terminal can move the directory without changing the selected project.
+  await shell(p, "mv B previous; echo old-$(uname -m) > previous/note.txt; cat previous/note.txt")
+  await expect(p.locator(".terminal")).toContainText("old-aarch64")
+  await btn(p, "파일").click()
+  await path.fill("previous/note.txt")
+  expect(await prepare()).toBe("old-aarch64\n")
+  await p
+    .locator('input[type="file"]:not([webkitdirectory])')
+    .first()
+    .setInputFiles({
+      name: "note.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("replacement"),
+    })
+  await btn(p, "연결").click()
+  await p.getByLabel("새 프로젝트 이름").fill("B")
+  await btn(p, "작업 사본 만들기").click()
+  await expect(p.getByText(/복사 완료/)).toBeVisible()
+  await expect(download).toHaveCount(0)
+  await expect(path).toHaveValue("B")
+  await path.fill("B/note.txt")
+  expect(await prepare()).toBe("replacement")
+  await btn(p, "닫기").click()
+  await stop(p)
 })
 
 // Debian includes Perl. Keep the whole HTTP fixture in the offline guest.
@@ -402,7 +469,8 @@ test("WebKit accepts the trial frame's signed update and reopens the Alpine disk
   // WebKit can bypass Playwright routes for requests made under the service worker.
   // Restart the real host on the same origin with a signed candidate instead.
   const status = async () => ({ version: "0.1.1", ready: true })
-  let host = paduxServer("dist", "12345678", status).listen(0, "127.0.0.1")
+  const password = hashPassword("12345678")
+  let host = paduxServer("dist", password, status).listen(0, "127.0.0.1")
   await once(host, "listening")
   const address = host.address()
   if (!address || typeof address === "string") throw Error("Missing HTTP address")
@@ -425,7 +493,7 @@ test("WebKit accepts the trial frame's signed update and reopens the Alpine disk
     await btn(p, "업데이트 확인").click()
     await expect(p.getByRole("dialog")).toContainText("./install.sh --update")
     await host[Symbol.asyncDispose]()
-    host = paduxServer(".cache/next", "12345678", status).listen(address.port, "127.0.0.1")
+    host = paduxServer(".cache/next", password, status).listen(address.port, "127.0.0.1")
     await once(host, "listening")
     await btn(p, "업데이트 확인").click()
     await p.getByRole("button", { name: /업데이트 준비/ }).click()

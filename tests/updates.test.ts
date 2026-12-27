@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { once } from "node:events"
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test, { type TestContext } from "node:test"
+import { pathToFileURL } from "node:url"
 import { runtimePins, runtimeUpgrade } from "../scripts/dependencies.ts"
 import {
   downloadArchive,
@@ -16,6 +17,7 @@ import {
   releaseVersion,
 } from "../scripts/github.ts"
 import { activeSource, updateHost } from "../scripts/host.ts"
+import { hashPassword } from "../relay/credentials.ts"
 import { paduxServer } from "../scripts/serve.ts"
 import { newer, productName } from "../src/core/version.ts"
 
@@ -123,7 +125,7 @@ test("host exposes cached version information only, with no update command or up
       if (!ok) throw Error("sensitive details")
       return published(release())
     })
-    const server = paduxServer(root, "12345678", status).listen(0, "127.0.0.1")
+    const server = paduxServer(root, hashPassword("12345678"), status).listen(0, "127.0.0.1")
     await once(server, "listening")
     try {
       const addr = server.address()
@@ -181,16 +183,17 @@ test("runtime updates pin the matching SDK kernel, Debian and Alpine and reject 
 })
 
 // Use Git's real archive format and entry modes, as in the release job.
-async function archive(t: TestContext, version: string, unsafe = false) {
+async function archive(t: TestContext, version: string, variant?: "unsafe" | "legacy") {
   const cwd = await temp(t)
   await mkdir(join(cwd, "scripts"))
   await writeFile(join(cwd, "install.sh"), "#!/bin/sh\n", { mode: 0o755 })
-  await writeFile(join(cwd, "package.json"), '{"type":"module"}')
+  if (variant === "legacy") await writeFile(join(cwd, "package.json"), '{"type":"module"}')
+  else await cp("package.json", join(cwd, "package.json"))
   await writeFile(join(cwd, "package-lock.json"), "{}")
   await writeFile(join(cwd, "scripts/serve.ts"), "export function serve() {}")
   await writeFile(join(cwd, "scripts/host.ts"), "export function runHost() {}")
   await writeFile(join(cwd, "scripts/pins.json"), '{"release":4}')
-  if (unsafe) await symlink("../../outside", join(cwd, "escape"))
+  if (variant === "unsafe") await symlink("../../outside", join(cwd, "escape"))
   const git = (...args: string[]) => execFileSync("git", args, { cwd })
   git("init", "-q")
   git("add", ".")
@@ -245,7 +248,7 @@ async function signedBundle(root: string, key: string, version: string, number: 
   await writeFile(join(root, "bundle/updates/stable.json"), JSON.stringify({ payload, signature }))
 }
 
-test("host activation preserves keys and old files, aborts incomplete upgrades and skips downgrades", async (t) => {
+async function installation(t: TestContext, version: string) {
   const root = await temp(t)
   const local = join(root, ".local")
   await mkdir(local)
@@ -255,10 +258,110 @@ test("host activation preserves keys and old files, aborts incomplete upgrades a
     format: "pem",
   })
   await writeFile(key, pem, { mode: 0o600 })
-  await writeFile(join(local, "wisp.password"), "12345678", { mode: 0o600 })
+  const credential = JSON.stringify(hashPassword("test password"))
+  await writeFile(join(local, "wisp.password"), credential, { mode: 0o600 })
   env(t, "PADUX_KEY")
   env(t, "PADUX_GITHUB_TOKEN", "fixture")
-  await signedBundle(root, key, "0.1.0", 4)
+  await signedBundle(root, key, version, 4)
+  return { root, local, key, pem, credential }
+}
+
+test("unversioned hosts reject installers without hashed credentials and server control", async (t) => {
+  const { root, local, credential } = await installation(t, "버전 미정")
+  const legacy = await archive(t, "0.1.0", "legacy")
+  await assert.rejects(
+    updateHost(
+      root,
+      published(release("0.1.0", legacy)),
+      async () => new Response(legacy),
+      () => {
+        assert.fail("incompatible host reached the build")
+      },
+    ),
+    /호환/,
+  )
+  assert.equal(activeSource(root), root)
+  assert.deepEqual(await readdir(join(local, "releases")), [])
+  assert.equal(await readFile(join(local, "wisp.password"), "utf8"), credential)
+})
+
+test("slow startup reports pending and stopping reaps the build tree and staging directory", async (t) => {
+  const { root, local } = await installation(t, "0.1.0")
+  for (const file of [
+    "package.json",
+    "scripts",
+    "src/core",
+    "relay",
+    "install.sh",
+    "start.sh",
+    "status.sh",
+    "stop.sh",
+  ])
+    await cp(file, join(root, file), { recursive: true })
+  const data = await archive(t, "0.1.1")
+  await writeFile(join(root, "archive"), data)
+  const mock = join(root, "mock.mjs")
+  await writeFile(
+    mock,
+    `
+    import { readFileSync } from "node:fs"
+    globalThis.fetch = async (url) => url.endsWith("/latest")
+      ? Response.json(${JSON.stringify(release("0.1.1", data))})
+      : new Response(readFileSync(new URL("./archive", import.meta.url)))
+  `,
+  )
+  await writeFile(
+    join(root, "npm"),
+    `#!/bin/sh
+    trap 'wait; exit 1' TERM
+    sleep 60 &
+    echo "$$ $!" > "$HOME/build.pids"
+    wait
+  `,
+    { mode: 0o755 },
+  )
+  const run = (file: string) =>
+    spawnSync(join(root, file), [], {
+      encoding: "utf8",
+      timeout: 25000,
+      env: {
+        ...process.env,
+        HOME: root,
+        XDG_CONFIG_HOME: root,
+        PATH: root + ":" + process.env.PATH,
+        NODE_OPTIONS: "--import=" + pathToFileURL(mock).href,
+        PADUX_AUTO_UPDATE: "1",
+      },
+    })
+  const start = run("start.sh")
+  const again = run("start.sh")
+  const status = run("status.sh")
+  const stop = run("stop.sh")
+  const pids = (await readFile(join(root, "build.pids"), "utf8")).trim().split(" ").map(Number)
+  assert.equal(pids.length, 2)
+  assert.ok(pids.every((pid) => Number.isSafeInteger(pid) && pid > 1))
+  try {
+    for (const result of [start, again, status]) {
+      assert.equal(result.status, 2, result.stdout + result.stderr)
+      assert.match(result.stdout, /시작 중/)
+    }
+    assert.equal(stop.status, 0, stop.stderr)
+    for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" })
+    assert.deepEqual(await readdir(join(local, "releases")), [])
+    assert.equal(activeSource(root), root)
+    assert.equal(run("status.sh").status, 3)
+  } catch (error) {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGTERM")
+      } catch {}
+    }
+    throw error
+  }
+})
+
+test("host activation preserves keys and old files, aborts incomplete upgrades and skips downgrades", async (t) => {
+  const { root, local, key, pem, credential } = await installation(t, "0.1.0")
   const source = await archive(t, "0.1.1")
   const next = published(release("0.1.1", source))
   const request = async () => new Response(source)
@@ -268,7 +371,7 @@ test("host activation preserves keys and old files, aborts incomplete upgrades a
     assert.equal(vars.PADUX_RELEASE, "5")
     await signedBundle(path, key, "0.1.1", 5)
   }
-  const unsafe = await archive(t, "0.1.1", true)
+  const unsafe = await archive(t, "0.1.1", "unsafe")
   await assert.rejects(
     updateHost(root, published(release("0.1.1", unsafe)), async () => new Response(unsafe), build),
     /구조 오류/,
@@ -303,7 +406,7 @@ test("host activation preserves keys and old files, aborts incomplete upgrades a
   assert.deepEqual(await readFile(join(active, "bundle/releases/5/index.html")), bytes)
   assert.deepEqual(await readFile(join(root, "bundle/releases/4/index.html")), bytes)
   assert.equal(await readFile(key, "utf8"), pem)
-  assert.equal(await readFile(join(local, "wisp.password"), "utf8"), "12345678")
+  assert.equal(await readFile(join(local, "wisp.password"), "utf8"), credential)
   for (const version of ["0.1.0", "0.1.1"])
     assert.equal(
       await updateHost(root, published(release(version)), async () => assert.fail("unexpected download")),

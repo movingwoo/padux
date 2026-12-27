@@ -136,6 +136,7 @@ export async function nextName(vm: KernelHandle, base: string) {
 export async function copyProject(vm: KernelHandle, fs: Selection, name: string, signal?: AbortSignal) {
   const dest = projectRoot + "/" + relative(name, true)
   const source = mountAt + (fs.folder ? "/" + fs.folder : "")
+  const staging = projectRoot + "/.padux-import-" + crypto.randomUUID()
   await command(
     vm,
     "sh",
@@ -144,18 +145,41 @@ export async function copyProject(vm: KernelHandle, fs: Selection, name: string,
       `
     test "$(realpath "$HOME/Projects")" = "$HOME/Projects"
     mountpoint -q /mnt/ipad
+    test ! -e "$2"
+    test ! -L "$2"
     mkdir -m 700 -- "$1"
   `,
       "padux",
+      staging,
       dest,
     ],
     60000,
     signal,
   )
-  // Send cancellation to the copying process itself, including during a large read.
-  await command(vm, "cp", ["-R", "--", source + "/.", dest + "/"], 600000, signal)
-  await command(vm, "chmod", ["-R", "u+rwX", "--", dest], 600000, signal)
-  return dest
+  try {
+    // Send cancellation to the copying process itself, including during a large read.
+    await command(vm, "cp", ["-R", "--", source + "/.", staging + "/"], 600000, signal)
+    await command(vm, "chmod", ["-R", "u+rwX", "--", staging], 600000, signal)
+    // Both BusyBox and GNU mv -n can succeed without moving if the name was taken during the copy.
+    await command(
+      vm,
+      "sh",
+      ["-ec", 'mv -nT -- "$1" "$2"; test ! -e "$1"', "padux", staging, dest],
+      60000,
+      signal,
+    )
+    return dest
+  } catch (error) {
+    // Partial directories may still have the source's read-only permissions. Respect the disk write barrier.
+    await command(
+      vm,
+      "sh",
+      ["-c", 'chmod -R u+rwX -- "$1"; rm -r -- "$1"', "padux", staging],
+      600000,
+      signal,
+    ).catch(() => {})
+    throw error
+  }
 }
 
 export const sensitive = (path: string) =>

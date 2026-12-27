@@ -769,6 +769,7 @@ export function App() {
             <div className="stack" hidden={panel !== "files"}>
               <Files
                 guest={guest}
+                active={panel === "files"}
                 run={run}
                 error={alert}
                 blocked={blocked}
