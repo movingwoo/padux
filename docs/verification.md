@@ -1,8 +1,21 @@
 # Padux 검증 기록
 
-2026-12-24 ~ 2026-12-26 · [v0.1.0](../CHANGELOG.md) 검증 범위
+## v0.1.0 이후 검증
+
+2026-12-27 · [서버 관리와 프로젝트 파일 처리 변경 사항](../CHANGELOG.md)
+
+| 환경 | 확인한 범위 |
+| --- | --- |
+| macOS | [`main`의 `e45e8c9` 자동 검사](https://github.com/movingwoo/padux/actions/runs/52042274229)에서 Node 테스트 40개, 타입 검사, 빌드, Playwright 테스트 17개와 배포 파일 검증을 통과했습니다. |
+| macOS와 Ubuntu | [설치 파일 검사](https://github.com/movingwoo/padux/actions/runs/52041280861)에서 각각 ZIP과 tar.gz를 풀어 설치, 비밀번호 해시 저장, 시작, 상태 확인, 중지와 재시작을 확인했습니다. |
+| Chromium과 Playwright WebKit | [PR #7](https://github.com/movingwoo/padux/pull/7)에서 같은 이름으로 프로젝트를 다시 가져온 뒤 이전 다운로드 준비본이 해제되고 새 사본의 내용을 내보내는지 확인했습니다. [브라우저 회귀 테스트](../tests/app.spec.ts)도 추가했습니다. |
+| Playwright WebKit | v0.1.0을 임시 세션에서 열었을 때는 설치 버튼이 비활성화됐습니다. 새 영구 프로필에서 Alpine을 설치하고 파일을 저장했습니다. GitHub 다운로드를 모의해 `e45e8c9`로 만든 시험용 ZIP으로 호스트를 갱신했습니다. 기존 비밀번호로 로그인하고 서명키가 유지됐는지 확인했습니다. 같은 주소에서 앱을 업데이트한 뒤 서버를 끄고 오프라인으로 재부팅해 기존 파일을 읽었습니다. |
+| iPad 시뮬레이터 | iPadOS 27의 Safari에서 같은 이름으로 프로젝트를 다시 가져왔습니다. 이전 다운로드 주소가 해제되고 새 파일을 받을 수 있었습니다. [PR #7 시험 기록](https://github.com/movingwoo/padux/pull/7) |
+| iPad 실기기 | 이번 변경 사항은 아직 확인하지 않았습니다. |
 
 ## 결과 요약
+
+이하 기록은 2026-12-24부터 2026-12-26까지 [v0.1.0](../CHANGELOG.md)을 검증한 결과입니다.
 
 | 환경 | 확인한 범위 |
 | --- | --- |

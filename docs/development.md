@@ -96,9 +96,12 @@ npm run dev
 ```
 
 1. `--check`는 [GitHub 최신 정식 릴리스](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)와 현재 호스트의 서명된 버전을 비교합니다. 두 운영체제용 설치 파일이 모두 올라와야 설치할 수 있습니다.
-2. `--update`는 더 높은 버전의 [호스트용 설치 파일](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)을 받아 길이와 SHA-256을 검증합니다. 빌드하기 전에 설치 파일의 `package.json`에서 `paduxHostApi`가 1인지 확인합니다. 이 값은 Argon2id 비밀번호 파일과 현재 제어 소켓 및 명령을 지원한다는 뜻입니다. GitHub 저장소의 게시자를 신뢰하는 환경에서만 실행하세요. 설치 과정에서 새 소스와 npm 패키지의 코드가 실행됩니다.
+2. `--update`는 더 높은 버전의 [호스트용 설치 파일](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)을 받아 길이와 SHA-256을 검증합니다. v0.1.0 이후의 호스트는 빌드 전에 설치 파일의 `package.json`에서 `paduxHostApi`가 1인지도 확인합니다. 이 값은 Argon2id 비밀번호 파일과 현재 제어 소켓 및 명령을 지원한다는 뜻입니다. GitHub 저장소의 게시자를 신뢰하는 환경에서만 실행하세요. 설치 과정에서 새 소스와 npm 패키지의 코드가 실행됩니다.
 3. 기존 배포 파일을 `.local/releases/` 아래 별도 폴더에 복사하고 기존 키로 새 빌드를 서명합니다. 내부 빌드 번호는 이전 번호보다 1 큰 값과 새 소스의 기본 번호 중 큰 값을 사용합니다. 버전, 서명, 자산 해시와 서버 모듈을 확인한 뒤 `.local/active`를 교체합니다. 실패하면 기존 설치를 유지합니다. 기존 버전도 보관하므로 디스크 여유 공간을 확인하세요.
-4. 처음 설치한 폴더에서 `./stop.sh` 후 `./start.sh`로 다시 시작합니다. 이전 설치본에 실행 스크립트가 없으면 기존 터미널에서 `Ctrl+C`로 중지한 뒤 `./install.sh`를 한 번 실행하세요. 원래의 `.local/wisp.password`를 계속 사용합니다. iPad에서는 같은 HTTPS 주소로 접속해 [업데이트를 적용](guide.md#업데이트)합니다.
+4. 새 버전이 준비되면 처음 설치한 폴더에서 서버를 다시 시작합니다.
+   - **v0.1.0에서 처음 업데이트할 때**는 기존 서버를 실행한 터미널에서 `Ctrl+C`로 중지합니다. `./install.sh`를 한 번 실행해 시작·중지·상태 확인 스크립트를 추가한 뒤 `./start.sh`로 서버를 시작하세요. 기존 [중계 비밀번호](relay.md#비밀번호와-세션)는 그대로 사용할 수 있습니다.
+   - **이미 실행 스크립트가 있으면** `./stop.sh` 후 `./start.sh`를 실행하세요.
+5. `./status.sh`로 수신 주소를 확인하세요. 새 기본 포트는 **8484**입니다. HTTPS 프록시를 사용한다면 외부 주소는 유지하고 프록시가 연결하는 [서버 포트](#서버-포트)를 맞추세요. iPad에서는 기존 HTTPS 주소로 접속해 [업데이트를 적용](guide.md#업데이트)합니다.
 
 기본적으로 호스트는 재시작할 때 기존 빌드를 사용합니다. `PADUX_AUTO_UPDATE=1 ./start.sh`로 시작하거나 `PADUX_AUTO_UPDATE=1 ./install.sh --service`로 등록하면 호스트가 시작할 때마다 한 번 갱신을 시도하고 실패 시 기존 설치로 시작합니다. 자동 업데이트 도중 `./stop.sh`를 실행하면 다운로드나 빌드를 취소하고 미완성 릴리스 폴더를 정리한 뒤 종료합니다. 실행 중에는 서버를 자동으로 중단하지 않습니다.
 
@@ -168,9 +171,9 @@ npm run stage
 
 ## GitHub Releases
 
-첫 정식 릴리스의 제목은 **Padux v0.1.0**, 태그는 **v0.1.0**입니다. [변경 이력](../CHANGELOG.md)을 확인하고 배포할 커밋을 대상으로 [GitHub에서 릴리스](https://github.com/movingwoo/padux/releases)를 게시합니다.
+[변경 이력](../CHANGELOG.md)을 확인하고 배포할 커밋을 대상으로 [GitHub에서 릴리스](https://github.com/movingwoo/padux/releases)를 게시합니다. 정식 릴리스의 제목은 `Padux vX.Y.Z`, 태그는 `vX.Y.Z` 형식으로 지정하세요.
 
-- 정식 릴리스는 [제목과 태그의 버전](../scripts/github.ts)이 일치해야 합니다. 패키징할 때 두 압축 파일에 `scripts/release-version.txt`를 추가합니다. 첫 릴리스에서는 `0.1.0`이 들어가며 호스트가 이 값을 포함한 업데이트 목록에 서명합니다.
+- 정식 릴리스는 [제목과 태그의 버전](../scripts/github.ts)이 일치해야 합니다. 패키징할 때 두 압축 파일의 `scripts/release-version.txt`에 `v`를 뺀 버전 번호를 기록합니다. 호스트는 이 값을 포함한 업데이트 목록에 서명합니다.
 - macOS용 `padux-macos.zip`과 Linux용 `padux-linux.tar.gz`에는 같은 커밋의 실행 가능한 `install.sh`, `start.sh`, `stop.sh`, `status.sh`, 소스, npm 잠금 파일, 문서와 라이선스가 들어 있습니다. 빌드 결과, 배포판 이미지, 의존성, 서명키와 중계 비밀번호는 포함하지 않습니다.
 - 사전 릴리스도 설치 파일을 첨부하지만 정식 버전 파일을 넣지 않으며 호스트 업데이트 대상에서 제외합니다.
 
