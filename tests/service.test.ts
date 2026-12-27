@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
@@ -37,20 +37,21 @@ async function fixture(t: TestContext) {
   assert.ok(address && typeof address !== "string")
   const { port } = address
   const url = "http://127.0.0.1:" + port + "/"
+  const env = {
+    ...process.env,
+    HOME: root,
+    XDG_CONFIG_HOME: root,
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    PADUX_AUTO_UPDATE: "0",
+  }
   function run(script: string, code = 0, input = "", override = String(port)) {
     const [file, ...args] = script.split(" ")
     const result = spawnSync(join(root, file), args, {
       encoding: "utf8",
       input,
       timeout: 20000,
-      env: {
-        ...process.env,
-        HOME: root,
-        XDG_CONFIG_HOME: root,
-        HOST: "127.0.0.1",
-        PORT: override,
-        PADUX_AUTO_UPDATE: "0",
-      },
+      env: { ...env, PORT: override },
     })
     const output = result.stdout + result.stderr
     assert.equal(result.status, code, script + "\n" + output)
@@ -65,7 +66,7 @@ async function fixture(t: TestContext) {
   await mkdir(join(root, "bundle/updates"), { recursive: true })
   await writeFile(join(root, "bundle/updates/stable.json"), "{}")
   await writeFile(join(root, "bundle/index.html"), "fixture")
-  return { root, run, url, other, port }
+  return { root, run, url, other, port, env }
 }
 
 test("first install confirms a hidden password, preserves it on reinstall and rotates it explicitly", async (t) => {
@@ -138,6 +139,53 @@ test("install is inert, repeated starts share a server, stop is local and restar
   )
   assert.ok(run("start.sh").includes(url))
   assert.deepEqual(await readFile(path), secret)
+})
+
+test("direct serving shares status, password exclusion and stop with the shortcuts", async (t) => {
+  const { root, run, url, other, env } = await fixture(t)
+  other.close()
+  run("install.sh", 0, confirmed)
+  const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], { env, timeout: 15000 })
+  const exit = once(child, "exit")
+  try {
+    await once(child.stdout, "data")
+    assert.ok(run("status.sh").includes(url))
+    assert.match(run("install.sh --password", 1, "next\nnext\n"), /stop\.sh/)
+    run("stop.sh")
+    assert.equal((await exit)[0], 0)
+    run("status.sh", 3)
+  } finally {
+    child.kill()
+  }
+})
+
+test("starting during a password prompt prevents the subsequent replacement", async (t) => {
+  const { root, run, other, env } = await fixture(t)
+  other.close()
+  run("install.sh", 0, confirmed)
+  const path = join(root, ".local/wisp.password")
+  const before = await readFile(path)
+  const prompt = `
+    import { configurePassword } from "./scripts/password.ts"
+    process.stdin.once("resume", () => process.stdin.once("data", () => console.log("first line")))
+    await configurePassword(true)
+  `
+  const child = spawn(process.execPath, ["--input-type=module", "-e", prompt], {
+    cwd: root,
+    env,
+    timeout: 15000,
+  })
+  const exit = once(child, "exit")
+  try {
+    child.stdin.write("next\n")
+    await once(child.stdout, "data")
+    run("start.sh")
+    child.stdin.end("next\n")
+    assert.equal((await exit)[0], 1)
+    assert.deepEqual(await readFile(path), before)
+  } finally {
+    child.kill()
+  }
 })
 
 test("after a host upgrade, install restores only missing shortcuts to the original folder", async (t) => {

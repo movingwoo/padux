@@ -33,7 +33,7 @@ export async function manage(root: string, action: string) {
       return
     }
     let state = await contact(true)
-    for (let i = 0; state && i < 50; i++) {
+    for (let i = 0; state && i < 300; i++) {
       await delay(100)
       state = await contact()
     }
@@ -68,6 +68,7 @@ export async function manage(root: string, action: string) {
   }
   if (state) {
     console.log("Padux " + (state.url ? "실행 중 · " + state.url : "시작 중") + " · PID " + state.pid)
+    if (!state.url) process.exitCode = 2
   } else {
     console.log("Padux 중지됨 · ./start.sh로 시작하세요.")
     process.exitCode = 3

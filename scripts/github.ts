@@ -49,11 +49,16 @@ function headers(accept: string) {
   return headers
 }
 
-export async function latest(request = fetch) {
+function timeout(ms: number, stop?: AbortSignal) {
+  const limit = AbortSignal.timeout(ms)
+  return stop ? AbortSignal.any([stop, limit]) : limit
+}
+
+export async function latest(request = fetch, stop?: AbortSignal) {
   const response = await request(api + "/latest", {
     headers: headers("application/vnd.github+json"),
     redirect: "error",
-    signal: AbortSignal.timeout(8000),
+    signal: timeout(8000, stop),
   })
   if (response.status === 404)
     throw Error("정식 릴리스가 없거나 접근할 수 없습니다. 비공개 저장소는 PADUX_GITHUB_TOKEN을 확인하세요.")
@@ -61,8 +66,8 @@ export async function latest(request = fetch) {
   return published(await response.json())
 }
 
-export async function downloadArchive(asset: Asset, request = fetch) {
-  const signal = AbortSignal.timeout(120000)
+export async function downloadArchive(asset: Asset, request = fetch, stop?: AbortSignal) {
+  const signal = timeout(120000, stop)
   let response = await request(api + "/assets/" + asset.id, {
     headers: headers("application/octet-stream"),
     redirect: "manual",

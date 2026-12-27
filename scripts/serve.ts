@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 import { passwordRelay } from "../relay/password.ts"
 import { relayPassword, type Credential } from "../relay/credentials.ts"
 import { serverPort } from "./config.ts"
+import { control } from "./control.ts"
 import { setHeaders } from "./headers.ts"
 import { releaseStatus } from "./github.ts"
 import { activeSource } from "./host.ts"
@@ -71,12 +72,17 @@ export function paduxServer(root: string, password: Credential, status = release
   return server
 }
 
-export function serve(root: string, source: string, ready?: (url: string) => void) {
+export async function serve(root: string, source: string, owner?: Awaited<ReturnType<typeof control>>) {
+  process.chdir(root)
+  const { signal, ready } = owner ?? (await control())
+  if (signal.aborted) return
+  // Updates and their cleanup have finished. A stop can now close all HTTP and Wisp connections.
+  signal.addEventListener("abort", () => process.exit(0), { once: true })
   const host = process.env.HOST || "127.0.0.1"
   const port = serverPort(root)
   paduxServer(join(source, "bundle"), relayPassword(join(root, ".local"))).listen(port, host, () => {
     const local = `http://${host.includes(":") ? "[" + host + "]" : host}:${port}`
-    ready?.(local + "/")
+    ready(local + "/")
     console.log(`Padux · ${local}/ · Wisp /wisp/ · 종료 Ctrl+C`)
     console.log("중계 비밀번호 변경 · 서버 중지 후 ./install.sh --password")
     console.log("iPad에서는 이 서버에 연결된 HTTPS 주소를 여세요.")
@@ -87,6 +93,6 @@ if (import.meta.main) {
   if (process.argv.length !== 2) throw Error("사용법 · node scripts/serve.ts")
   const root = resolve(import.meta.dirname, "..")
   const source = activeSource(root)
-  if (source === root) serve(root, source)
-  else (await import(pathToFileURL(join(source, "scripts/serve.ts")).href)).serve(root, source)
+  if (source === root) await serve(root, source)
+  else await (await import(pathToFileURL(join(source, "scripts/serve.ts")).href)).serve(root, source)
 }

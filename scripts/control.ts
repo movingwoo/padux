@@ -25,34 +25,70 @@ export async function contact(stop = false): Promise<State | undefined> {
   }
 }
 
-// Only this host accepts stop requests. Never signal a PID from a stale file.
-export async function control() {
+// An exclusive bind covers both the password commit and the lifetime of a host.
+async function claim(busy: string) {
   mkdirSync(".local", { recursive: true, mode: 0o700 })
   const previous = lstatSync(socket, { throwIfNoEntry: false })
   if (previous) {
     if (!previous.isSocket()) throw Error("제어 소켓 경로를 확인하세요 · " + socket)
-    if (await contact()) throw Error("Padux가 이미 실행 중입니다. ./status.sh로 확인하세요.")
+    const probe = connect(socket)
+    try {
+      await once(probe, "connect")
+      throw Error(busy)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== "ECONNREFUSED" && code !== "ENOENT") throw error
+    } finally {
+      probe.destroy()
+    }
     // Only remove the stale socket we checked, never a new listener.
     if (lstatSync(socket, { throwIfNoEntry: false })?.ino === previous.ino) unlinkSync(socket)
   }
+  const server = createServer()
+  try {
+    server.listen(socket)
+    await once(server, "listening")
+    chmodSync(socket, 0o600)
+    return server
+  } catch (error) {
+    server.close()
+    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") throw Error(busy)
+    throw error
+  }
+}
+
+export async function whileStopped(action: () => void) {
+  const server = await claim("비밀번호 변경 전 ./stop.sh로 서버를 중지하세요.")
+  try {
+    action()
+  } finally {
+    server.close()
+  }
+}
+
+// Only this host accepts stop requests. Never signal a PID from a stale file.
+export async function control() {
+  const server = await claim("Padux가 이미 실행 중입니다. ./status.sh로 확인하세요.")
+  const shutdown = new AbortController()
+  const stop = () => shutdown.abort()
   const state: State = { pid: process.pid }
-  const server = createServer((client) => {
+  server.on("connection", (client) => {
     client.setTimeout(2000, () => client.destroy())
     client.on("error", () => client.destroy())
     client.once("data", (command) => {
       client.end(JSON.stringify(state), () => {
-        if (command.toString() === "X") process.exit(0)
+        if (command.toString() === "X") stop()
       })
     })
   })
-  server.listen(socket)
-  await once(server, "listening")
-  chmodSync(socket, 0o600)
   server.unref()
   process.once("exit", () => server.close())
-  process.once("SIGTERM", () => process.exit(0))
-  process.once("SIGINT", () => process.exit(0))
-  return (url: string) => {
-    state.url = url
+  process.on("SIGTERM", stop)
+  process.on("SIGINT", stop)
+  return {
+    signal: shutdown.signal,
+    ready(url: string) {
+      state.url = url
+    },
   }
 }

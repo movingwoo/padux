@@ -32,6 +32,10 @@
 | `./install.sh --password` | 서버를 중지한 상태에서 중계 비밀번호를 변경합니다. |
 | `./install.sh --foreground` | 현재 터미널에서 실행합니다. `Ctrl+C`로 중지합니다. |
 
+`./start.sh`와 `./status.sh`는 HTTP 수신이 시작되면 종료 코드 0을 반환합니다. 새로 시작할 때 약 10초 동안 기다려도 업데이트 등이 진행 중이면 종료 코드 2를 반환합니다. 잠시 후 `./status.sh`로 다시 확인하세요. 시작 도중 다시 실행한 `./start.sh`도 2를 반환합니다.
+
+`node scripts/serve.ts`로 직접 실행해도 설치 폴더의 `.local/host.sock`을 통해 상태 확인과 중지가 가능합니다. 서버는 비밀번호를 읽기 전에 이 소켓을 확보합니다. 비밀번호 변경 명령은 확인 입력을 마친 뒤 같은 소켓을 확보해야 저장할 수 있습니다. 입력 도중 서버가 시작되면 서버를 중지한 뒤 다시 변경하세요.
+
 [내장 서버](../scripts/serve.ts)는 한 포트에서 `bundle/`의 정적 파일, `/auth/` 로그인, `/wisp/` 개인 중계와 `/updates/github.json` 릴리스 정보를 제공합니다.
 
 - **같은 컴퓨터에서 시험**하려면 `http://127.0.0.1:8484/`을 열고 오프라인 모드로 설치하세요.
@@ -92,11 +96,11 @@ npm run dev
 ```
 
 1. `--check`는 [GitHub 최신 정식 릴리스](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)와 현재 호스트의 서명된 버전을 비교합니다. 두 운영체제용 설치 파일이 모두 올라와야 설치할 수 있습니다.
-2. `--update`는 더 높은 버전의 [호스트용 설치 파일](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)을 받아 길이와 SHA-256을 검증합니다. GitHub 저장소의 게시자를 신뢰하는 환경에서만 실행하세요. 설치 과정에서 새 소스와 npm 패키지의 코드가 실행됩니다.
+2. `--update`는 더 높은 버전의 [호스트용 설치 파일](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)을 받아 길이와 SHA-256을 검증합니다. 빌드하기 전에 설치 파일의 `package.json`에서 `paduxHostApi`가 1인지 확인합니다. 이 값은 Argon2id 비밀번호 파일과 현재 제어 소켓 및 명령을 지원한다는 뜻입니다. GitHub 저장소의 게시자를 신뢰하는 환경에서만 실행하세요. 설치 과정에서 새 소스와 npm 패키지의 코드가 실행됩니다.
 3. 기존 배포 파일을 `.local/releases/` 아래 별도 폴더에 복사하고 기존 키로 새 빌드를 서명합니다. 내부 빌드 번호는 이전 번호보다 1 큰 값과 새 소스의 기본 번호 중 큰 값을 사용합니다. 버전, 서명, 자산 해시와 서버 모듈을 확인한 뒤 `.local/active`를 교체합니다. 실패하면 기존 설치를 유지합니다. 기존 버전도 보관하므로 디스크 여유 공간을 확인하세요.
 4. 처음 설치한 폴더에서 `./stop.sh` 후 `./start.sh`로 다시 시작합니다. 이전 설치본에 실행 스크립트가 없으면 기존 터미널에서 `Ctrl+C`로 중지한 뒤 `./install.sh`를 한 번 실행하세요. 원래의 `.local/wisp.password`를 계속 사용합니다. iPad에서는 같은 HTTPS 주소로 접속해 [업데이트를 적용](guide.md#업데이트)합니다.
 
-기본적으로 호스트는 재시작할 때 기존 빌드를 사용합니다. `PADUX_AUTO_UPDATE=1 ./start.sh`로 시작하거나 `PADUX_AUTO_UPDATE=1 ./install.sh --service`로 등록하면 호스트가 시작할 때마다 한 번 갱신을 시도하고 실패 시 기존 설치로 시작합니다. 실행 중에는 서버를 자동으로 중단하지 않습니다.
+기본적으로 호스트는 재시작할 때 기존 빌드를 사용합니다. `PADUX_AUTO_UPDATE=1 ./start.sh`로 시작하거나 `PADUX_AUTO_UPDATE=1 ./install.sh --service`로 등록하면 호스트가 시작할 때마다 한 번 갱신을 시도하고 실패 시 기존 설치로 시작합니다. 자동 업데이트 도중 `./stop.sh`를 실행하면 다운로드나 빌드를 취소하고 미완성 릴리스 폴더를 정리한 뒤 종료합니다. 실행 중에는 서버를 자동으로 중단하지 않습니다.
 
 iPad의 온라인 업데이트 확인은 호스트의 `/updates/github.json`에서 버전과 설치 파일 준비 상태만 받습니다. 호스트는 성공한 조회를 5분, 실패를 30초 보관합니다. 정적 호스팅이나 GitHub 장애 시에도 서명된 `/updates/stable.json`이 유효하면 기기를 업데이트할 수 있습니다.
 
